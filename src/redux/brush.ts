@@ -67,6 +67,70 @@ function rotateChar(charset: CharsetBits, code: number, angle: Angle360) {
 }
 
 
+// Curated character-rotation families.
+//
+// The generic bit-exact search below (rotate the glyph, then look for
+// another screencode whose bitmap matches exactly) works well for most
+// PETSCII characters -- including, somewhat surprisingly, most 4-way
+// box-drawing corners -- because those glyphs are true geometric rotations
+// of one another down to the bit. But a number of hand-drawn ROM glyphs
+// (mostly large diagonal/triangle shapes) are only an *approximation* of a
+// true rotation of their sibling glyph -- e.g. $DF is meant to read as a
+// 180° turn of $5F, but its bitmap is shifted by a fraction of a pixel row
+// relative to a mathematically exact 180° rotation -- so the bit-exact
+// search can never discover them on its own; the pair just doesn't look
+// pixel-identical no matter how you rotate it.
+//
+// Each entry below is a 4-member [0°, 90°, 180°, 270°] screencode cycle
+// confirmed by hand to represent the same visual shape through all four
+// rotations, even though only the 0°/90° (and 180°/270°) pairs within it
+// are bit-exact matches of each other. `referenceBits` records the exact
+// bitmap each member had in the charset this family was curated against;
+// findRotationFamilyResult() verifies every member still matches before
+// applying the override, so a font that happens to reuse these screencodes
+// for unrelated glyphs (e.g. the PET and VIC-20 "lower" charsets draw a
+// dither pattern at $5F instead of this diagonal) safely falls through to
+// the ordinary bit-exact search below instead of being misapplied.
+const ROTATION_FAMILIES: ReadonlyArray<{ codes: number[]; referenceBits: number[][] }> = [
+  {
+    // $5F/$69 are a true bit-exact 90°/270° rotation pair (plain diagonal
+    // triangle); $DF/$E9 are their reverse-video (+$80) counterparts, which
+    // read as the 180°/270° turns of the shape even though they're not
+    // exact bitwise rotations of $5F/$69.
+    codes: [0x5F, 0x69, 0xDF, 0xE9],
+    referenceBits: [
+      [0xFF, 0x7F, 0x3F, 0x1F, 0x0F, 0x07, 0x03, 0x01], // $5F
+      [0xFF, 0xFE, 0xFC, 0xF8, 0xF0, 0xE0, 0xC0, 0x80], // $69
+      [0x00, 0x80, 0xC0, 0xE0, 0xF0, 0xF8, 0xFC, 0xFE], // $DF
+      [0x00, 0x01, 0x03, 0x07, 0x0F, 0x1F, 0x3F, 0x7F], // $E9
+    ],
+  },
+];
+
+function findRotationFamilyResult(
+  charset: CharsetBits,
+  code: number,
+  angle: Angle360
+): number | null {
+  if (angle === 0) return null;
+  for (const family of ROTATION_FAMILIES) {
+    const idx = family.codes.indexOf(code);
+    if (idx === -1) continue;
+    const allMatch = family.codes.every((c, i) => {
+      const offs = c * 8;
+      const ref = family.referenceBits[i];
+      for (let b = 0; b < 8; b++) {
+        if (charset[offs + b] !== ref[b]) return false;
+      }
+      return true;
+    });
+    if (!allMatch) continue;
+    const steps = angle / 90;
+    return family.codes[(idx + steps) % 4];
+  }
+  return null;
+}
+
 function findTransformed(
   charset: CharsetBits,
   code: number,
@@ -79,6 +143,17 @@ function findTransformed(
   // that may be bit-wise equivalent.
   if (mirror === 0 && angle === 0) {
     return code
+  }
+  // Curated rotation families take priority over the generic bit-exact
+  // search (and only apply when there's no mirroring in play -- combining
+  // a curated rotation with a mirror isn't something these families have
+  // been curated for, so that combination falls through to the generic
+  // search below).
+  if (mirror === 0) {
+    const familyResult = findRotationFamilyResult(charset, code, angle);
+    if (familyResult !== null) {
+      return familyResult;
+    }
   }
   // VDC fonts carry 512 glyphs (lower + alt bank).  Search the bank the
   // input glyph lives in so an alt-bank glyph doesn't get collapsed to

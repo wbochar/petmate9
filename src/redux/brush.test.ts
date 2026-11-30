@@ -70,6 +70,54 @@ describe('findTransformedChar', () => {
   });
 });
 
+describe('findTransformedChar rotation families', () => {
+  // Build a font whose $5F/$69/$DF/$E9 glyphs match the curated reference
+  // bitmaps exactly (the shared diagonal-triangle shape used by the C64,
+  // C128, C16, CBASE, and PET/VIC-20 "upper" charsets), with every other
+  // character left blank.
+  function makeDiagonalFamilyFont(): Font {
+    const bits: number[] = new Array(256 * 8).fill(0);
+    const place = (code: number, rows: number[]) => {
+      for (let i = 0; i < 8; i++) bits[code * 8 + i] = rows[i];
+    };
+    place(0x5F, [0xFF, 0x7F, 0x3F, 0x1F, 0x0F, 0x07, 0x03, 0x01]);
+    place(0x69, [0xFF, 0xFE, 0xFC, 0xF8, 0xF0, 0xE0, 0xC0, 0x80]);
+    place(0xDF, [0x00, 0x80, 0xC0, 0xE0, 0xF0, 0xF8, 0xFC, 0xFE]);
+    place(0xE9, [0x00, 0x01, 0x03, 0x07, 0x0F, 0x1F, 0x3F, 0x7F]);
+    return { bits, charOrder: Array.from({ length: 256 }, (_, i) => i) };
+  }
+
+  it('cycles $5F through the full curated 4-way rotation family', () => {
+    const font = makeDiagonalFamilyFont();
+    expect(findTransformedChar(font, 0x5F, { mirror: 0, rotate: 0 })).toBe(0x5F);
+    expect(findTransformedChar(font, 0x5F, { mirror: 0, rotate: 90 })).toBe(0x69);
+    expect(findTransformedChar(font, 0x5F, { mirror: 0, rotate: 180 })).toBe(0xDF);
+    expect(findTransformedChar(font, 0x5F, { mirror: 0, rotate: 270 })).toBe(0xE9);
+  });
+
+  it('cycles starting from any family member, not just $5F', () => {
+    const font = makeDiagonalFamilyFont();
+    // Starting from $69 (index 1): +90 -> $DF, +180 -> $E9, +270 -> $5F
+    expect(findTransformedChar(font, 0x69, { mirror: 0, rotate: 90 })).toBe(0xDF);
+    expect(findTransformedChar(font, 0x69, { mirror: 0, rotate: 180 })).toBe(0xE9);
+    expect(findTransformedChar(font, 0x69, { mirror: 0, rotate: 270 })).toBe(0x5F);
+  });
+
+  it('does not apply the family override when the font glyphs do not match the curated reference bitmaps', () => {
+    // A font that happens to reuse $5F for something else entirely (e.g.
+    // the PET/VIC-20 "lower" charsets, which draw a dither pattern there)
+    // must fall through to the generic bit-exact search instead of being
+    // forced into this family. Every other glyph is left blank (all zero)
+    // and $5F is given an asymmetric, non-reference pattern, so neither the
+    // family override nor the generic bit-exact search can find a match --
+    // confirming the override doesn't spuriously fire on an unrelated font.
+    const bits: number[] = new Array(256 * 8).fill(0);
+    for (let i = 0; i < 8; i++) bits[0x5F * 8 + i] = i + 1;
+    const font: Font = { bits, charOrder: Array.from({ length: 256 }, (_, i) => i) };
+    expect(findTransformedChar(font, 0x5F, { mirror: 0, rotate: 180 })).toBe(0x5F);
+  });
+});
+
 describe('findInverseChar', () => {
   it('finds the inverse character in the font', () => {
     const font = makeInversePairFont();
