@@ -328,11 +328,26 @@ function SettingsInner(props: SettingsStateProps & SettingsDispatchProps) {
     if (!props.showSettings) setCapturingId(null);
   }, [props.showSettings]);
 
+  // Tracks whether Tab is currently held *during capture*, so pressing
+  // "Tab+1" can be recorded as such. Unlike Shift/Ctrl/Alt/Meta, the DOM's
+  // native `KeyboardEvent` has no built-in "is Tab held" flag (it's not a
+  // real modifier key as far as the browser is concerned), so it has to be
+  // tracked manually from Tab's own keydown/keyup here -- mirroring how
+  // `state.toolbar.tabKey` is tracked globally during normal app use (see
+  // toolbar.ts's keyDown/keyUp), which doesn't update while this modal is
+  // open (its keyDown thunk returns early for every key but Escape while a
+  // modal is open, before reaching the modifier-tracking code).
+  const tabHeldRef = useRef(false);
+
   // While capturing, intercept the very next keydown (capture phase, with
   // stopPropagation) so it never reaches the global tool-shortcut handler
   // in App.tsx, then turn it into an accelerator string and assign it.
   useEffect(() => {
     if (!capturingId) return;
+    tabHeldRef.current = false;
+    const handleCaptureKeyUp = (e: KeyboardEvent) => {
+      if (e.key === 'Tab') tabHeldRef.current = false;
+    };
     const handleCaptureKeyDown = (e: KeyboardEvent) => {
       e.preventDefault();
       e.stopPropagation();
@@ -341,7 +356,22 @@ function SettingsInner(props: SettingsStateProps & SettingsDispatchProps) {
         setCapturingId(null);
         return;
       }
-      const captured = acceleratorFromKeyEvent(e);
+      if (e.key === 'Tab') {
+        tabHeldRef.current = true;
+        return; // standalone modifier so far -- keep waiting for a real key
+      }
+      // Explicit property access (not `{...e}`): `KeyboardEvent`'s fields
+      // are defined on its prototype, not as the instance's own enumerable
+      // properties, so object-spreading `e` silently drops all of them.
+      const captured = acceleratorFromKeyEvent({
+        key: e.key,
+        code: e.code,
+        shiftKey: e.shiftKey,
+        ctrlKey: e.ctrlKey,
+        altKey: e.altKey,
+        metaKey: e.metaKey,
+        tabKey: tabHeldRef.current,
+      });
       if (!captured) return; // only a modifier key so far -- keep waiting
       const action = getKeybindingAction(capturingId);
       if (!action) {
@@ -366,7 +396,11 @@ function SettingsInner(props: SettingsStateProps & SettingsDispatchProps) {
       setCapturingId(null);
     };
     document.addEventListener('keydown', handleCaptureKeyDown, true);
-    return () => document.removeEventListener('keydown', handleCaptureKeyDown, true);
+    document.addEventListener('keyup', handleCaptureKeyUp, true);
+    return () => {
+      document.removeEventListener('keydown', handleCaptureKeyDown, true);
+      document.removeEventListener('keyup', handleCaptureKeyUp, true);
+    };
   }, [capturingId, props.keybindings, props.Settings]);
 
   const handleResetKeybind = (action: KeybindingAction) => {

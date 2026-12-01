@@ -45,9 +45,10 @@ function makeInstance(isModalOpen: boolean) {
   return { instance, Toolbar };
 }
 
-function fakeEvent(key: string, targetId: string | undefined): any {
+function fakeEvent(key: string, targetId: string | undefined, code?: string): any {
   return {
     key,
+    code,
     target: targetId === undefined ? {} : { id: targetId },
     preventDefault: jest.fn(),
   };
@@ -99,6 +100,19 @@ describe('AppView.handleKeyDown (D1 + D2)', () => {
   it('always forwards the raw key to Toolbar.keyDown regardless of focus/modal state', () => {
     const { instance, Toolbar } = makeInstance(true);
     instance.handleKeyDown(fakeEvent('Tab', 'MainContainer'));
-    expect(Toolbar.keyDown).toHaveBeenCalledWith('Tab');
+    expect(Toolbar.keyDown).toHaveBeenCalledWith('Tab', undefined);
+  });
+
+  // Regression: Toolbar.keyDown also needs event.code (physical key
+  // position) alongside event.key, so it can resolve Alt+<digit>/<letter>
+  // accelerator matches correctly on macOS, where Option acts as a
+  // dead-key modifier for most of those keys on the US layout (e.g.
+  // Option+1 produces '¡', not '1') -- key alone can never match an
+  // "Alt+1"-style binding there. See toolbar.ts's keyDown for the match-side
+  // fix this feeds.
+  it('forwards event.code alongside event.key to Toolbar.keyDown', () => {
+    const { instance, Toolbar } = makeInstance(false);
+    instance.handleKeyDown(fakeEvent('¡', 'MainContainer', 'Digit1'));
+    expect(Toolbar.keyDown).toHaveBeenCalledWith('¡', 'Digit1');
   });
 });

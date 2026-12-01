@@ -171,7 +171,7 @@ export function normalizeGroupedTexturePresets(
 }
 
 import { electron } from '../utils/electronImports'
-import { matchesAccelerator, KeyModifiers } from '../keybindings/matchAccelerator'
+import { matchesAccelerator, KeyModifiers, CODE_TO_KEY_TOKEN } from '../keybindings/matchAccelerator'
 import { getKeybindingAction, getDefaultAccelerator } from '../keybindings/registry'
 import { findReplaceActionCreators, findReplaceThunks, findReplaceReducer } from './toolbarSlices/findReplaceSlice'
 import { defaultLinePresets as defaultLinePresetsSlice, lineDrawActionCreators, lineDrawReducer } from './toolbarSlices/lineDrawSlice'
@@ -627,14 +627,32 @@ export class Toolbar {
   static actions = {
     ...actionCreators,
 
-    keyDown: (k: string | undefined): RootStateThunk => {
+    keyDown: (k: string | undefined, code?: string): RootStateThunk => {
       if (typeof k !== 'string' || k.length === 0) {
         return (_dispatch, _getState) => {};
       }
       // Lower-case single keys in case the caps-lock is on.
       // Doing this for single char keys only to keep the other
-      // keys (like 'ArrowLeft') in their original values.
+      // keys (like 'ArrowLeft') in their original values. This `key` stays
+      // the OS-produced character for every non-accelerator-matching use
+      // below (Text tool typing, literal `key === 'Escape'`/arrow/space
+      // comparisons, etc.) -- see `matchKey` for the one place that needs
+      // something different.
       const key = k.length === 1 ? k.toLowerCase() : k;
+      // `code` (KeyboardEvent.code, the physical key position) is optional
+      // -- callers that don't have it (e.g. existing tests, or any future
+      // synthetic dispatch) simply fall back to matching on `key` alone,
+      // identical to before this existed. When present, prefer it for
+      // *accelerator matching only*: on macOS, Option/Alt acts as a
+      // dead-key modifier for most digit/letter/punctuation keys on the US
+      // layout (Option+1 produces '¡', not '1'), so matching "Alt+1" (or
+      // any other Alt+<digit/letter> binding) against the raw `key` can
+      // never succeed there -- even though the same physical keypress
+      // correctly *captures* as "Alt+1" in the Shortcuts settings UI (see
+      // matchAccelerator.ts's acceleratorFromKeyEvent, which already
+      // applies this same CODE_TO_KEY_TOKEN fix for capture).
+      const codeToken = code ? CODE_TO_KEY_TOKEN[code] : undefined;
+      const matchKey = codeToken ? codeToken.toLowerCase() : key;
 
       return (dispatch, getState) => {
         const state = getState()
@@ -662,29 +680,19 @@ export class Toolbar {
 
         // Resolve the pressed key + modifiers against a remappable `kind:
         // 'tool'` action's current keybinding (user override, or the
-        // registry's platform default when unset). `tabKey` is not part of
-        // the Electron accelerator model and is handled separately below
-        // only for the legacy Alt/Tab digit synonym on color slots 0-7.
+        // registry's platform default when unset). `tabKey` is a
+        // Petmate-specific modifier extension (see matchAccelerator.ts's
+        // `KeyModifiers.tabKey` doc comment) -- Tab is tracked as a held
+        // modifier the same way Shift/Ctrl/Alt/Meta are, so any action's
+        // accelerator can use it, including "Tab+<digit>" (see the
+        // colorSlotNTab actions below).
         const keybindings = state.settings.saved.keybindings
-        const mods: KeyModifiers = { shiftKey, ctrlKey, altKey, metaKey }
+        const mods: KeyModifiers = { shiftKey, ctrlKey, altKey, metaKey, tabKey }
         const matches = (actionId: string): boolean => {
           const action = getKeybindingAction(actionId)
           if (!action) return false
           const accelerator = keybindings[actionId] ?? getDefaultAccelerator(action)
-          return matchesAccelerator(accelerator, key, mods)
-        }
-        // Legacy quirk: Alt+<digit> color-slot shortcuts (0-7) have always
-        // also fired on Tab+<digit>. Only honor that synonym while the
-        // action is still at its default binding -- once a user remaps a
-        // slot away from Alt+<digit>, Tab+<digit> no longer implicitly
-        // triggers it.
-        const matchesAltOrTabDigit = (actionId: string, digit: string): boolean => {
-          if (matches(actionId)) return true
-          if (!tabKey || key !== digit) return false
-          const action = getKeybindingAction(actionId)
-          if (!action) return false
-          const current = keybindings[actionId]
-          return !current || current === getDefaultAccelerator(action)
+          return matchesAccelerator(accelerator, matchKey, mods)
         }
 
         const inModal = isModalOpen(state);
@@ -779,90 +787,99 @@ export class Toolbar {
 
 
 
-        if (altKey || tabKey) {
-          if (matchesAltOrTabDigit('tool.colorSlot0', '1')) {
-            dispatch(Toolbar.actions.setColor(0))
-            return
-          } else if (matchesAltOrTabDigit('tool.colorSlot1', '2')) {
-            dispatch(Toolbar.actions.setColor(1))
-            return
-          } else if (matchesAltOrTabDigit('tool.colorSlot2', '3')) {
-            dispatch(Toolbar.actions.setColor(2))
-            return
-          } else if (matchesAltOrTabDigit('tool.colorSlot3', '4')) {
-            dispatch(Toolbar.actions.setColor(3))
-            return
-          } else if (matchesAltOrTabDigit('tool.colorSlot4', '5')) {
-            dispatch(Toolbar.actions.setColor(4))
-            return
-          } else if (matchesAltOrTabDigit('tool.colorSlot5', '6')) {
-            dispatch(Toolbar.actions.setColor(5))
-            return
-          } else if (matchesAltOrTabDigit('tool.colorSlot6', '7')) {
-            dispatch(Toolbar.actions.setColor(6))
-            return
-          } else if (matchesAltOrTabDigit('tool.colorSlot7', '8')) {
-            dispatch(Toolbar.actions.setColor(7))
-            return
+        // NOTE: these used to be pre-gated behind hardcoded `if (altKey ||
+        // tabKey)` / `if (ctrlKey)` checks before even calling matches().
+        // That's redundant for an action still at its default binding --
+        // matches() (via matchesAccelerator) already requires an *exact*
+        // modifier match against the action's *current* accelerator, so it
+        // independently re-checks altKey/ctrlKey/etc itself -- but it
+        // actively broke every one of these shortcuts once a user remapped
+        // it to an accelerator using a different modifier (e.g. remapping
+        // Color Slot 1's default Alt+1 to Ctrl+1, or any of Slots 9-16 off
+        // Ctrl+<digit>): the hardcoded pre-check failed before matches()
+        // ever got a chance to evaluate the new binding, so the remapped
+        // shortcut silently never fired. Calling matches() unconditionally
+        // (as every other remappable shortcut in this function already
+        // does, e.g. the noMods block above) fixes remapping for all of
+        // these without changing default behavior.
+        //
+        // colorSlot0Tab-colorSlot7Tab are independent actions (default
+        // Tab+1..Tab+8) dispatching the exact same setColor(N) as their
+        // colorSlot0-7 counterpart -- see registry.ts's comment on why
+        // these replaced the old hardcoded "Tab+<digit> also works" quirk.
+        if (matches('tool.colorSlot0') || matches('tool.colorSlot0Tab')) {
+          dispatch(Toolbar.actions.setColor(0))
+          return
+        } else if (matches('tool.colorSlot1') || matches('tool.colorSlot1Tab')) {
+          dispatch(Toolbar.actions.setColor(1))
+          return
+        } else if (matches('tool.colorSlot2') || matches('tool.colorSlot2Tab')) {
+          dispatch(Toolbar.actions.setColor(2))
+          return
+        } else if (matches('tool.colorSlot3') || matches('tool.colorSlot3Tab')) {
+          dispatch(Toolbar.actions.setColor(3))
+          return
+        } else if (matches('tool.colorSlot4') || matches('tool.colorSlot4Tab')) {
+          dispatch(Toolbar.actions.setColor(4))
+          return
+        } else if (matches('tool.colorSlot5') || matches('tool.colorSlot5Tab')) {
+          dispatch(Toolbar.actions.setColor(5))
+          return
+        } else if (matches('tool.colorSlot6') || matches('tool.colorSlot6Tab')) {
+          dispatch(Toolbar.actions.setColor(6))
+          return
+        } else if (matches('tool.colorSlot7') || matches('tool.colorSlot7Tab')) {
+          dispatch(Toolbar.actions.setColor(7))
+          return
+        } else if (matches('tool.colorSlot8')) {
+          dispatch(Toolbar.actions.setColor(8))
+          return
+        } else if (matches('tool.colorSlot9')) {
+          dispatch(Toolbar.actions.setColor(9))
+          return
+        } else if (matches('tool.colorSlot10')) {
+          dispatch(Toolbar.actions.setColor(10))
+          return
+        } else if (matches('tool.colorSlot11')) {
+          dispatch(Toolbar.actions.setColor(11))
+          return
+        } else if (matches('tool.colorSlot12')) {
+          dispatch(Toolbar.actions.setColor(12))
+          return
+        } else if (matches('tool.colorSlot13')) {
+          dispatch(Toolbar.actions.setColor(13))
+          return
+        } else if (matches('tool.colorSlot14')) {
+          dispatch(Toolbar.actions.setColor(14))
+          return
+        } else if (matches('tool.colorSlot15')) {
+          dispatch(Toolbar.actions.setColor(15))
+          return
+        }
+
+        if (matches('tool.selectAll')) {
+          dispatch(Toolbar.actions.selectAll());
+          dispatch(Toolbar.actions.setSelectedTool(Tool.Brush))
+        }
+        if (matches('tool.pasteFrameOrText')) {
+          //ipcRenderer.send('set-title', "x:"+electron.clipboard.readText())
+          //const formats = electron.clipboard.availableFormats();
+
+          if(inTextInput)
+          {
+            dispatch(Toolbar.actions.pasteText())
+          }
+          else{
+            dispatch(Toolbar.actions.pasteFrame())
 
           }
 
         }
-
-
-
-        if (ctrlKey) {
-          if (matches('tool.colorSlot8')) {
-            dispatch(Toolbar.actions.setColor(8))
-            return
-          }
-          else if (matches('tool.colorSlot9')) {
-            dispatch(Toolbar.actions.setColor(9))
-            return
-          } else if (matches('tool.colorSlot10')) {
-            dispatch(Toolbar.actions.setColor(10))
-            return
-          } else if (matches('tool.colorSlot11')) {
-            dispatch(Toolbar.actions.setColor(11))
-            return
-          } else if (matches('tool.colorSlot12')) {
-            dispatch(Toolbar.actions.setColor(12))
-            return
-          } else if (matches('tool.colorSlot13')) {
-            dispatch(Toolbar.actions.setColor(13))
-            return
-          } else if (matches('tool.colorSlot14')) {
-            dispatch(Toolbar.actions.setColor(14))
-            return
-          } else if (matches('tool.colorSlot15')) {
-            dispatch(Toolbar.actions.setColor(15))
-            return
-          }
-
-          if (matches('tool.selectAll')) {
-            dispatch(Toolbar.actions.selectAll());
-            dispatch(Toolbar.actions.setSelectedTool(Tool.Brush))
-          }
-          if (matches('tool.pasteFrameOrText')) {
-            //ipcRenderer.send('set-title', "x:"+electron.clipboard.readText())
-            //const formats = electron.clipboard.availableFormats();
-
-            if(inTextInput)
-            {
-              dispatch(Toolbar.actions.pasteText())
-            }
-            else{
-              dispatch(Toolbar.actions.pasteFrame())
-
-            }
-
-          }
-          if (matches('tool.copyFrameAsPng')) {
-            dispatch(Toolbar.actions.copyCurrentFrameAsPNG())
-          }
-          else if (matches('tool.copyFrame')) {
-            dispatch(Toolbar.actions.copyCurrentFrame())
-          }
+        if (matches('tool.copyFrameAsPng')) {
+          dispatch(Toolbar.actions.copyCurrentFrameAsPNG())
+        }
+        else if (matches('tool.copyFrame')) {
+          dispatch(Toolbar.actions.copyCurrentFrame())
         }
 
         if (selectedTool === Tool.Brush) {

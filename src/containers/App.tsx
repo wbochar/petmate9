@@ -116,7 +116,15 @@ export class AppView extends Component<AppViewProps> {
     const isCanvasContainer = targetEl?.id === 'MainContainer';
     if (isCanvasContainer && !this.props.isModalOpen && (event.key === 'Tab' || event.key === ' '))
       event.preventDefault();
-    this.props.Toolbar.keyDown(event.key)
+    // `event.code` (physical key position) is passed alongside `event.key`
+    // (produced character) so toolbar.ts's keyDown can resolve Alt+<digit>/
+    // Alt+<letter> accelerator matches correctly on macOS, where Option
+    // acts as a dead-key modifier for most of those keys on the US layout
+    // (e.g. Option+1 produces '¡', not '1') -- `key` alone can never match
+    // an "Alt+1"-style binding there. See matchAccelerator.ts's
+    // CODE_TO_KEY_TOKEN for the same fix already applied to capturing a new
+    // shortcut in the Settings UI.
+    this.props.Toolbar.keyDown(event.key, event.code)
   }
 
   handleKeyUp = (event: KeyboardEvent) => {

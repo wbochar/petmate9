@@ -17,6 +17,7 @@ app.disableHardwareAcceleration()
 
 const MenuBuilder = require('./menu');
 const recentFiles = require('./recentFiles');
+const { getVersionLabel } = require('./buildInfo');
 
 if (process.platform == 'darwin') {
     systemPreferences.setUserDefault('NSDisabledDictationMenuItem', 'boolean', true)
@@ -65,7 +66,7 @@ const createWindow = () => {
     mainWindow.on('page-title-updated', (event, message) => {
         event.preventDefault()
     })
-    mainWindow.setTitle(`Petmate 9 (${app.getVersion()}) - *New File* `)
+    mainWindow.setTitle(`Petmate 9 (${getVersionLabel()}) - *New File* `)
 
     remoteMain.enable(mainWindow.webContents);
 
@@ -324,6 +325,11 @@ app.whenReady().then(async () => {
 // Handle browser window set window title requests
 ipcMain.on('set-title', (event, arg) => {
     mainWindow.setTitle(arg)
+})
+// Lets the renderer build title-bar strings that include the build id
+// without needing to know about build-meta.json itself.
+ipcMain.on('get-version-label', (event) => {
+    event.returnValue = getVersionLabel();
 })
 app.on('browser-window-blur', () => {
     mainWindow.webContents.send('window-blur')

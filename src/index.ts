@@ -39,7 +39,7 @@ import configureStore from './store/configureStore';
 import { tryUndo, tryRedo, tryClearUndo, tryClearRedo, TEXTURE_UNDO_SCOPE } from './services/scopedUndoRegistry';
 
 // TODO prod builds
-import { electron, fs } from './utils/electronImports';
+import { electron, fs, getAppVersionLabel } from './utils/electronImports';
 import { FileFormat, FileFormatUltPrg, RootState, ThemeMode, Tool, UltimateDetectedMode, UltimateMachineType } from './redux/types';
 import {
   bucketLastContactedAt,
@@ -99,8 +99,7 @@ function openBundledColorBarsFrame(frameTitle: string) {
     };
     dispatch(Workspace.load(singleFrameWorkspace as any));
     dispatch(Toolbar.actions.setWorkspaceFilename(null));
-    const appVersion = electron.remote.app.getVersion();
-    electron.ipcRenderer.send('set-title', `Petmate 9 (${appVersion}) - *${frameTitle}*`);
+    electron.ipcRenderer.send('set-title', `Petmate 9 (${getAppVersionLabel()}) - *${frameTitle}*`);
   });
 }
 
@@ -126,8 +125,7 @@ function openAllBundledColorBarsFrames() {
     };
     dispatch(Workspace.load(allFramesWorkspace as any));
     dispatch(Toolbar.actions.setWorkspaceFilename(null));
-    const appVersion = electron.remote.app.getVersion();
-    electron.ipcRenderer.send('set-title', `Petmate 9 (${appVersion}) - *All Color Bars*`);
+    electron.ipcRenderer.send('set-title', `Petmate 9 (${getAppVersionLabel()}) - *All Color Bars*`);
   });
 }
 
@@ -144,8 +142,7 @@ if (filename) {
 } else {
   // Create one screen/framebuffer so that we have a canvas to draw on
   //store.dispatch(ReduxRoot.actions.updateLastSavedSnapshot());
-  const appVersion = electron.remote.app.getVersion();
-  electron.ipcRenderer.send('set-title', `Petmate 9 (${appVersion}) - *New File* `)
+  electron.ipcRenderer.send('set-title', `Petmate 9 (${getAppVersionLabel()}) - *New File* `)
 
   store.dispatch(Screens.actions.newScreenX("c64", "40x25", true));
   setTimeout(() => {
@@ -795,7 +792,7 @@ electron.ipcRenderer.on('menu', (_event: Event, message: string, data?: any) => 
           dispatch(ReduxRoot.actions.resetState())
           dispatch(Screens.actions.newScreen())
           dispatch(ReduxRoot.actions.updateLastSavedSnapshot());
-          electron.ipcRenderer.send('set-title', `Petmate 9 (${electron.remote.app.getVersion()}) - *New File* `)
+          electron.ipcRenderer.send('set-title', `Petmate 9 (${getAppVersionLabel()}) - *New File* `)
 
 
         }

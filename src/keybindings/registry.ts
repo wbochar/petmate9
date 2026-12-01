@@ -172,14 +172,31 @@ const TOOL_ACTIONS: KeybindingAction[] = [
   // Color
   { id: 'tool.colorPrev', label: 'Previous Color', category: 'Shortcuts: Color', kind: 'tool', defaultAccelerator: 'Q', context: 'No modifiers; not while typing with the Text tool.' },
   { id: 'tool.colorNext', label: 'Next Color', category: 'Shortcuts: Color', kind: 'tool', defaultAccelerator: 'E', context: 'No modifiers; not while typing with the Text tool.' },
-  { id: 'tool.colorSlot0', label: 'Color Slot 1', category: 'Shortcuts: Color', kind: 'tool', defaultAccelerator: 'Alt+1', context: 'Also triggered by Tab+1 today.' },
-  { id: 'tool.colorSlot1', label: 'Color Slot 2', category: 'Shortcuts: Color', kind: 'tool', defaultAccelerator: 'Alt+2', context: 'Also triggered by Tab+2 today.' },
-  { id: 'tool.colorSlot2', label: 'Color Slot 3', category: 'Shortcuts: Color', kind: 'tool', defaultAccelerator: 'Alt+3', context: 'Also triggered by Tab+3 today.' },
-  { id: 'tool.colorSlot3', label: 'Color Slot 4', category: 'Shortcuts: Color', kind: 'tool', defaultAccelerator: 'Alt+4', context: 'Also triggered by Tab+4 today.' },
-  { id: 'tool.colorSlot4', label: 'Color Slot 5', category: 'Shortcuts: Color', kind: 'tool', defaultAccelerator: 'Alt+5', context: 'Also triggered by Tab+5 today.' },
-  { id: 'tool.colorSlot5', label: 'Color Slot 6', category: 'Shortcuts: Color', kind: 'tool', defaultAccelerator: 'Alt+6', context: 'Also triggered by Tab+6 today.' },
-  { id: 'tool.colorSlot6', label: 'Color Slot 7', category: 'Shortcuts: Color', kind: 'tool', defaultAccelerator: 'Alt+7', context: 'Also triggered by Tab+7 today.' },
-  { id: 'tool.colorSlot7', label: 'Color Slot 8', category: 'Shortcuts: Color', kind: 'tool', defaultAccelerator: 'Alt+8', context: 'Also triggered by Tab+8 today.' },
+  { id: 'tool.colorSlot0', label: 'Color Slot 1', category: 'Shortcuts: Color', kind: 'tool', defaultAccelerator: 'Alt+1' },
+  { id: 'tool.colorSlot1', label: 'Color Slot 2', category: 'Shortcuts: Color', kind: 'tool', defaultAccelerator: 'Alt+2' },
+  { id: 'tool.colorSlot2', label: 'Color Slot 3', category: 'Shortcuts: Color', kind: 'tool', defaultAccelerator: 'Alt+3' },
+  { id: 'tool.colorSlot3', label: 'Color Slot 4', category: 'Shortcuts: Color', kind: 'tool', defaultAccelerator: 'Alt+4' },
+  { id: 'tool.colorSlot4', label: 'Color Slot 5', category: 'Shortcuts: Color', kind: 'tool', defaultAccelerator: 'Alt+5' },
+  { id: 'tool.colorSlot5', label: 'Color Slot 6', category: 'Shortcuts: Color', kind: 'tool', defaultAccelerator: 'Alt+6' },
+  { id: 'tool.colorSlot6', label: 'Color Slot 7', category: 'Shortcuts: Color', kind: 'tool', defaultAccelerator: 'Alt+7' },
+  { id: 'tool.colorSlot7', label: 'Color Slot 8', category: 'Shortcuts: Color', kind: 'tool', defaultAccelerator: 'Alt+8' },
+  // Independent Tab-modifier aliases for Color Slots 1-8. Historically these
+  // fired implicitly as a hardcoded "Tab+<digit> also works" quirk tied to
+  // colorSlot0-7's *default* Alt+<digit> binding (and broke the instant a
+  // user remapped the slot away from its default). They're now first-class,
+  // independently remappable/clearable actions dispatching the exact same
+  // color-slot change, so customizing one binding never silently breaks the
+  // other. `Tab` is matched as a genuine modifier (see matchAccelerator.ts's
+  // `KeyModifiers.tabKey`), so these behave identically to any other
+  // Tab+<key> binding a user might capture.
+  { id: 'tool.colorSlot0Tab', label: 'Color Slot 1 (Tab)', category: 'Shortcuts: Color', kind: 'tool', defaultAccelerator: 'Tab+1' },
+  { id: 'tool.colorSlot1Tab', label: 'Color Slot 2 (Tab)', category: 'Shortcuts: Color', kind: 'tool', defaultAccelerator: 'Tab+2' },
+  { id: 'tool.colorSlot2Tab', label: 'Color Slot 3 (Tab)', category: 'Shortcuts: Color', kind: 'tool', defaultAccelerator: 'Tab+3' },
+  { id: 'tool.colorSlot3Tab', label: 'Color Slot 4 (Tab)', category: 'Shortcuts: Color', kind: 'tool', defaultAccelerator: 'Tab+4' },
+  { id: 'tool.colorSlot4Tab', label: 'Color Slot 5 (Tab)', category: 'Shortcuts: Color', kind: 'tool', defaultAccelerator: 'Tab+5' },
+  { id: 'tool.colorSlot5Tab', label: 'Color Slot 6 (Tab)', category: 'Shortcuts: Color', kind: 'tool', defaultAccelerator: 'Tab+6' },
+  { id: 'tool.colorSlot6Tab', label: 'Color Slot 7 (Tab)', category: 'Shortcuts: Color', kind: 'tool', defaultAccelerator: 'Tab+7' },
+  { id: 'tool.colorSlot7Tab', label: 'Color Slot 8 (Tab)', category: 'Shortcuts: Color', kind: 'tool', defaultAccelerator: 'Tab+8' },
   { id: 'tool.colorSlot8', label: 'Color Slot 9', category: 'Shortcuts: Color', kind: 'tool', defaultAccelerator: 'Ctrl+1' },
   { id: 'tool.colorSlot9', label: 'Color Slot 10', category: 'Shortcuts: Color', kind: 'tool', defaultAccelerator: 'Ctrl+2' },
   { id: 'tool.colorSlot10', label: 'Color Slot 11', category: 'Shortcuts: Color', kind: 'tool', defaultAccelerator: 'Ctrl+3' },

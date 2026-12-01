@@ -58,11 +58,12 @@ function makeState(toolbarOverrides: any = {}, keybindingOverrides: Record<strin
 function fire(
   key: string,
   mods: Partial<{ shiftKey: boolean; ctrlKey: boolean; altKey: boolean; metaKey: boolean; tabKey: boolean }>,
-  state: any
+  state: any,
+  code?: string,
 ) {
   const dispatch = jest.fn();
   const s = { ...state, toolbar: { ...state.toolbar, ...mods } };
-  Toolbar.actions.keyDown(key)(dispatch as any, () => s);
+  Toolbar.actions.keyDown(key, code)(dispatch as any, () => s);
   return dispatch;
 }
 
@@ -179,15 +180,27 @@ describe('keyDown: color slot shortcuts (default keymap)', () => {
     }
   });
 
-  it('Tab+1 is a legacy synonym for Alt+1 while the binding is still default', () => {
+  it('Tab+1 (tool.colorSlot0Tab) sets color slot 0 by default, independently of Alt+1', () => {
     const state = makeState();
     const dispatch = fire('1', { tabKey: true }, state);
     expect(resolveSetColorSlot(dispatch, state)).toBe(0);
   });
 
-  it('Tab+1 synonym stops applying once tool.colorSlot0 is remapped away from Alt+1', () => {
-    const dispatch = fire('1', { tabKey: true }, makeState({}, { 'tool.colorSlot0': 'Alt+9' }));
-    expect(dispatch).not.toHaveBeenCalled();
+  // Tab+<digit> used to be a hardcoded quirk tied to colorSlot0-7's *default*
+  // Alt+<digit> binding, so remapping the slot away from its default broke
+  // the Tab alias too. tool.colorSlot0Tab is now its own independent action
+  // (default Tab+1) -- remapping tool.colorSlot0 must not affect it.
+  it('Tab+1 keeps working after tool.colorSlot0 is remapped away from Alt+1', () => {
+    const state = makeState({}, { 'tool.colorSlot0': 'Alt+9' });
+    expect(resolveSetColorSlot(fire('1', { tabKey: true }, state), state)).toBe(0);
+  });
+
+  // ...and the reverse: remapping/clearing the Tab alias specifically must
+  // not affect the primary Alt+1 binding.
+  it('clearing tool.colorSlot0Tab stops Tab+1 without affecting Alt+1', () => {
+    const state = makeState({}, { 'tool.colorSlot0Tab': '' });
+    expect(resolveSetColorSlot(fire('1', { tabKey: true }, state), state)).toBeUndefined();
+    expect(resolveSetColorSlot(fire('1', { altKey: true }, state), state)).toBe(0);
   });
 
   it('Ctrl+1..Ctrl+8 set color slots 8-15', () => {
@@ -202,6 +215,31 @@ describe('keyDown: color slot shortcuts (default keymap)', () => {
     const state = makeState();
     const dispatch = fire('1', { altKey: true, shiftKey: true }, state);
     expect(resolveSetColorSlot(dispatch, state)).toBeUndefined();
+  });
+
+  // Regression: on macOS, Option (Alt) is a dead-key modifier on the US
+  // layout for most digit/letter/punctuation keys, so a real Option+1
+  // keypress reports key='¡' (not '1') with code='Digit1'. Matching solely
+  // on `key` can never satisfy an "Alt+1" binding there -- App.tsx must
+  // forward `event.code` through to keyDown, and keyDown must prefer it for
+  // accelerator matching, for the *default* Alt+1..Alt+8 color-slot
+  // bindings (not just captured/remapped ones) to work at all on macOS.
+  it('Option+1 (key="¡", code="Digit1") still matches the default Alt+1 color-slot binding', () => {
+    const state = makeState();
+    const dispatch = fire('¡', { altKey: true }, state, 'Digit1');
+    expect(resolveSetColorSlot(dispatch, state)).toBe(0);
+  });
+
+  it('without code, the dead-key character alone does not match Alt+1 (demonstrates why code is required)', () => {
+    const state = makeState();
+    const dispatch = fire('¡', { altKey: true }, state);
+    expect(resolveSetColorSlot(dispatch, state)).toBeUndefined();
+  });
+
+  it('Option+2 (key="™", code="Digit2") still matches the default Alt+2 color-slot binding', () => {
+    const state = makeState();
+    const dispatch = fire('™', { altKey: true }, state, 'Digit2');
+    expect(resolveSetColorSlot(dispatch, state)).toBe(1);
   });
 });
 
@@ -256,5 +294,31 @@ describe('keyDown: remapping', () => {
     const state = makeState({}, { 'tool.selectDraw': 'Y' });
     expect(fire('x', {}, state)).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'Toolbar/SET_SELECTED_TOOL', data: Tool.Draw }));
     expect(fire('y', {}, state)).toHaveBeenCalledWith(expect.objectContaining({ type: 'Toolbar/SET_SELECTED_TOOL', data: Tool.Draw }));
+  });
+
+  // Regression: color slots 0-7 (default Alt+<digit>) and 8-15 (default
+  // Ctrl+<digit>) used to be pre-gated behind hardcoded `if (altKey ||
+  // tabKey)` / `if (ctrlKey)` checks *before* matches() ever ran, so
+  // remapping a slot to an accelerator with a different modifier family
+  // silently broke it entirely -- the pre-check failed before the new
+  // binding was ever consulted.
+  it('a Color Slot 0-7 action remapped off Alt onto Ctrl responds to the new binding, not Alt', () => {
+    const state = makeState({}, { 'tool.colorSlot0': 'Ctrl+1' });
+    expect(resolveSetColorSlot(fire('1', { altKey: true }, state), state)).toBeUndefined();
+    expect(resolveSetColorSlot(fire('1', { ctrlKey: true }, state), state)).toBe(0);
+  });
+
+  it('a Color Slot 8-15 action remapped off Ctrl onto Alt responds to the new binding, not Ctrl', () => {
+    const state = makeState({}, { 'tool.colorSlot8': 'Alt+9' });
+    expect(resolveSetColorSlot(fire('1', { ctrlKey: true }, state), state)).toBeUndefined();
+    expect(resolveSetColorSlot(fire('9', { altKey: true }, state), state)).toBe(8);
+  });
+
+  // Same class of bug applied to the clipboard shortcuts sharing the
+  // Color Slot 8-15 block's `if (ctrlKey)` gate.
+  it('Select All remapped off Ctrl onto a bare key responds to the new binding', () => {
+    const state = makeState({}, { 'tool.selectAll': 'S' });
+    expect(fire('a', { ctrlKey: true }, state)).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'Toolbar/SET_SELECTED_TOOL', data: Tool.Brush }));
+    expect(fire('s', {}, state)).toHaveBeenCalledWith(expect.objectContaining({ type: 'Toolbar/SET_SELECTED_TOOL', data: Tool.Brush }));
   });
 });

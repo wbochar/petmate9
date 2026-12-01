@@ -22,7 +22,7 @@ import {
 
 import { colorPalettes, vic20ColorPalettes, petColorPalettes } from './palette'
 
-import { electron, fs, path, buffer, app } from './electronImports';
+import { electron, fs, path, buffer, app, getAppVersionLabel } from './electronImports';
 import { getBundledDefaultsSettingsPatch } from './bundledDefaults';
 import {
   FileFormat, Rgb, Font, Coord2, Framebuf, SettingsJson,
@@ -566,7 +566,7 @@ export const vic20DataLower = loadFontFilePlus('assets/vic20-charset-lower.bin',
 
 export function setWorkspaceFilenameWithTitle(setWorkspaceFilename: (fname: string) => void, filename: string) {
   setWorkspaceFilename(filename)
-  electron.ipcRenderer.send('set-title', `Petmate 9 (${electron.remote.app.getVersion()}) - ${filename}`)
+  electron.ipcRenderer.send('set-title', `Petmate 9 (${getAppVersionLabel()}) - ${filename}`)
 }
 
 // Workspace-load/import entry points below only ever dispatch RootStateThunk

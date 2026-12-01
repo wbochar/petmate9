@@ -1,6 +1,7 @@
 
 const { app, Menu, shell, nativeTheme } = require('electron');
 const path = require('path');
+const { getVersionLabel } = require('./buildInfo');
 
 const importers = [
   { label: '&D64 disk image (.d64)', cmd: 'import-d64' },
@@ -314,7 +315,7 @@ module.exports = class MenuBuilder {
           click: () => {
             app.setAboutPanelOptions({
               applicationName: 'Petmate 9',
-              applicationVersion: app.getVersion(),
+              applicationVersion: getVersionLabel(),
               copyright: 'Copyright (c) 2018-2020, Janne Hellsten',
               credits: ABOUT_PANEL_CREDITS,
             });
@@ -1361,11 +1362,11 @@ module.exports = class MenuBuilder {
           },
           { type: 'separator' },
           {
-            label: '&About',
+          label: '&About',
             click() {
               app.setAboutPanelOptions({
                 applicationName: 'Petmate 9',
-                applicationVersion: app.getVersion(),
+                applicationVersion: getVersionLabel(),
                 copyright: 'Copyright (c) 2018-2020, Janne Hellsten',
                 credits: ABOUT_PANEL_CREDITS,
               });
