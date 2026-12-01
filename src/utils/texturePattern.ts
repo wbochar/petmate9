@@ -138,12 +138,33 @@ export function sampleTexturePattern(
 }
 
 /**
+ * Deterministic pseudo-random value in [0, 1) for a given `(seed, row, col)`.
+ * Not for cryptographic use -- just needs to be stable for a given input
+ * triple so repeated samples of the same cell (across separate calls, e.g.
+ * a color-only edit that re-renders the grid) agree with each other instead
+ * of reshuffling. Mirrors Editor.tsx's own `seededRandom`, which uses this
+ * same hash shape to keep one texture-fill "session" visually continuous
+ * across separate box/bucket/replace-all operations.
+ */
+export function seededRandom01(seed: number, row: number, col: number): number {
+  let h = (seed ^ Math.imul(row + 1, 374761393) ^ Math.imul(col + 1, 668265263)) >>> 0;
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  h = (h ^ (h >>> 16)) >>> 0;
+  return h / 4294967296;
+}
+
+/**
  * Build a `width` x `height` grid of pixels by tiling the given
  * character/colour strip according to `opts`.
  *
- * Pure function: given the same inputs it always returns the same output,
- * with the sole exception of `opts.random`, which intentionally re-rolls a
- * new random tiling on every call (matching the panel's prior behavior).
+ * Pure function: given the same inputs (including `randomValue01ForCell`,
+ * when `opts.random` is set) it always returns the same output. Omitting
+ * `randomValue01ForCell` falls back to `Math.random()` per cell via
+ * `sampleTexturePattern`, which intentionally re-rolls a new random tiling
+ * on every call (matching the panel's original, pre-seeded behavior).
+ * Pass a seeded source (e.g. `(r, c) => seededRandom01(seed, r, c)`) so the
+ * arrangement stays stable across calls that only change colors, not the
+ * pattern's structure -- see TexturePanel.tsx's `buildGrid`.
  */
 export function buildTexturePattern(
   chars: number[],
@@ -151,12 +172,16 @@ export function buildTexturePattern(
   width: number,
   height: number,
   opts: TexturePatternOptions,
+  randomValue01ForCell?: (row: number, col: number) => number,
 ): Pixel[][] {
   const grid: Pixel[][] = [];
   for (let row = 0; row < height; row++) {
     const rowPixels: Pixel[] = [];
     for (let col = 0; col < width; col++) {
-      rowPixels.push(sampleTexturePattern(chars, colors, row, col, opts));
+      rowPixels.push(sampleTexturePattern(
+        chars, colors, row, col, opts,
+        randomValue01ForCell ? () => randomValue01ForCell(row, col) : undefined,
+      ));
     }
     grid.push(rowPixels);
   }

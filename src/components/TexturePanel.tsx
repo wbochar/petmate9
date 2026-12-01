@@ -34,7 +34,7 @@ import {
   TEXTURE_PRESET_NAME_MAX_CHARS,
 } from '../utils/presetExport';
 import { importTexturePresetsFromFramebuf } from '../utils/presetImport';
-import { buildTexturePattern } from '../utils/texturePattern';
+import { buildTexturePattern, seededRandom01 } from '../utils/texturePattern';
 import { buttonA11yProps } from '../utils/a11y';
 import { btnStyle, activeBtnStyle } from './panelButtonStyles';
 import { registerUndoHandlers, unregisterUndoHandlers, TEXTURE_UNDO_SCOPE } from '../services/scopedUndoRegistry';
@@ -549,6 +549,19 @@ function TexturePanel({
   const nameInputRef = useRef<HTMLInputElement>(null);
   const presetListRef = useRef<HTMLDivElement>(null);
 
+  // Stable seed for Random-mode tiling. Intentionally NOT bumped by every
+  // buildGrid() call (unlike the old plain-Math.random() behavior) -- only
+  // on an explicit reroll (clicking the preview canvas), enabling RND from
+  // off, or switching presets (see the resets below). Without this, any
+  // edit that merely re-renders the grid (most notably changing a stripe's
+  // *color* via click/Ctrl+click or a global color-slot shortcut) picked an
+  // entirely new random arrangement on every keystroke/click, which looked
+  // like the whole texture "regenerating" instead of just recoloring.
+  const randomSeedRef = useRef<number>(Math.floor(Math.random() * 0xffffffff));
+  const rerollRandomSeed = useCallback(() => {
+    randomSeedRef.current = Math.floor(Math.random() * 0xffffffff);
+  }, []);
+
   // Local undo/redo stack for strip edits (shared via ref so global keyDown can access)
   type EditSnapshot = { chars: number[]; colors: number[] };
   const undoStackRef = useRef<EditSnapshot[]>([]);
@@ -618,8 +631,9 @@ function TexturePanel({
       setDirty(false);
       undoStackRef.current = [];
       redoStackRef.current = [];
+      rerollRandomSeed();
     }
-  }, [selectedTexturePresetIndex, preset]);
+  }, [selectedTexturePresetIndex, preset, rerollRandomSeed]);
 
   // Turn off fill mode when switching screen tabs, and make sure the
   // in-flight switch never auto-fills the newly-active screen first.
@@ -719,7 +733,7 @@ function TexturePanel({
       scale: editScale,
       textColor,
       backgroundColor,
-    });
+    }, editRandom ? (row, col) => seededRandom01(randomSeedRef.current, row, col) : undefined);
   }, [editOptions, editRandom, editMirror, editScale, textColor, backgroundColor]);
 
   // Regenerate grid whenever editing state or options change
@@ -974,9 +988,16 @@ function TexturePanel({
   }, []);
 
   const handleToggleRandom = useCallback(() => {
-    setEditRandom(prev => !prev);
+    setEditRandom(prev => {
+      const next = !prev;
+      // Give a fresh arrangement the moment Random is turned on, rather
+      // than reusing whatever seed happened to be sitting around (e.g.
+      // from before it was last turned off).
+      if (next) rerollRandomSeed();
+      return next;
+    });
     setDirty(true);
-  }, []);
+  }, [rerollRandomSeed]);
 
   const handleSetOutputMode = useCallback((mode: 'brush' | 'fill') => {
     tb.setTextureOutputMode(textureOutputMode === mode ? 'none' : mode);
@@ -1136,7 +1157,11 @@ function TexturePanel({
             grid={generatedGrid ?? undefined}
             font={font} colorPalette={colorPalette} backgroundColor={backgroundColor}
             forceForeground={textureForceForeground} textColor={textColor}
-            onClick={() => setGeneratedGrid(buildGrid(editChars, editColors))}
+            // Explicit reroll: clicking the preview is the user's way of
+            // asking for a fresh Random arrangement (a no-op when RND is
+            // off, since buildGrid only consults the seed when editRandom
+            // is true).
+            onClick={() => { rerollRandomSeed(); setGeneratedGrid(buildGrid(editChars, editColors)); }}
           />
         </div>
       </div>
