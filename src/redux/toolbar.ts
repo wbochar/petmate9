@@ -1792,9 +1792,14 @@ export class Toolbar {
           pet: getSettingsCurrentPetColorPalette(state),
         });
 
-        electron.clipboard.writeBuffer(
-          "image/png",
-          Buffer.from(getPNG(copyFrameWithFont, exportPalette),"base64")
+        // See the matching comment in FramebufferTabs.tsx's handleCopyPNGTab:
+        // clipboard.writeImage puts the image on the platform's native
+        // image clipboard format (TIFF/DIB/PNG per-OS), which is what most
+        // receiving applications actually check for on paste -- unlike
+        // writeBuffer("image/png", ...), which only populates a custom
+        // PNG-tagged buffer that many apps never look for.
+        electron.clipboard.writeImage(
+          electron.nativeImage.createFromBuffer(getPNG(copyFrameWithFont, exportPalette))
         );
 
       }

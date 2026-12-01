@@ -687,9 +687,18 @@ export class FramebufferTabs_ extends Component<
 
 
 
-      electron.clipboard.writeBuffer(
-        "image/png",
-        Buffer.from(getPNG(copyFrameWithFont, exportPalette),"base64")
+      // Write via clipboard.writeImage (not writeBuffer("image/png", ...))
+      // so the image lands on the platform's native/default image
+      // clipboard format (TIFF on macOS, CF_DIB/CF_DIBV5 on Windows, PNG on
+      // Linux) rather than only under a custom "image/png"-tagged buffer.
+      // Many receiving applications (chat apps, browsers, Office, etc.)
+      // only check the native format when pasting an image and never look
+      // for a PNG-specific clipboard entry, even though one is technically
+      // present -- only sophisticated raster editors (Photoshop, MS Paint)
+      // check both, which is why those worked while other apps silently
+      // received nothing.
+      electron.clipboard.writeImage(
+        electron.nativeImage.createFromBuffer(getPNG(copyFrameWithFont, exportPalette))
       );
 
 
