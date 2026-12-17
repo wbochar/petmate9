@@ -488,3 +488,17 @@ input::-webkit-inner-spin-button {
   outline: 2px solid var(--toolbar-toggle-on-color, #4fc3f7);
   outline-offset: 1px;
 }
+
+/* #MainContainer (the main drawing canvas) is a tabIndex=0 div used for
+   C64-keyboard mimicry (Tab/Space) and mouse/pointer drawing, not real
+   keyboard navigation. While it's focused (e.g. after clicking into the
+   canvas to draw), pressing any key -- Escape included -- flips the
+   browser's focus-visible heuristic to "true" for the already-focused
+   element, drawing a distracting blue outline around the whole canvas
+   mid-drawing that only clears once focus moves elsewhere. Suppress it
+   here specifically so the rest of the app (toolbar buttons, panel
+   controls, dialogs) keeps the accessibility-focus ring from the rule
+   above. */
+#MainContainer:focus-visible {
+  outline: none;
+}
