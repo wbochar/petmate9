@@ -107,12 +107,38 @@ const ROTATION_FAMILIES: ReadonlyArray<{ codes: number[]; referenceBits: number[
   },
 ];
 
-function findRotationFamilyResult(
+// Resolves ANY of the 16 (mirror, rotate) combinations against a curated
+// 4-member [0°, 90°, 180°, 270°] family, not just pure rotations.
+//
+// The family's own 4 codes/referenceBits only curate the *rotation* axis
+// (codes[i] = codes[0] rotated i*90°), but every pure-mirror and
+// mirror+rotate combination is derivable from that same 4-cycle via plain
+// dihedral-group composition, without needing any extra curated data:
+//   - `mirror === MIRROR_X | MIRROR_Y` (both axes) is a coordinate identity
+//     *for any bitmap, always* -- `rotateChar`'s own angle===180 branch
+//     above literally computes it as `mirrorChar(bits, MIRROR_X|MIRROR_Y)`,
+//     so "mirror both, rotate 0" and "mirror none, rotate 180" are the
+//     exact same operation by construction: `idx -> (idx+2) % 4`.
+//   - `mirror === MIRROR_X` alone was verified bit-exact against the real
+//     C64 charset for this family (mirrorX($5F) === $69 and
+//     mirrorX($DF) === $E9, bit for bit) -- i.e. pure horizontal mirroring
+//     happens to coincide with a 90° rotation for this family's diagonal
+//     shape. Composed with the family's own rotation cycle, mirroring
+//     always lands exactly one 90°-pair away from the post-rotation index:
+//     `idx -> idx XOR 1` (swaps 0<->1 and 2<->3).
+//   - `mirror === MIRROR_Y` alone is then whatever's left after undoing
+//     the X mirror from the X+Y identity above (mirrorY = mirrorX ∘
+//     mirrorXY, since mirrorX is self-inverse): `idx -> ((idx+2)%4) XOR 1`.
+// All four formulas were additionally cross-checked by hand against direct
+// bit computation (rotateChar+mirrorChar applied to the curated reference
+// bitmaps) for several (mirror, rotate) pairs before relying on them here.
+function findFamilyResult(
   charset: CharsetBits,
   code: number,
+  mirror: MirrorBits,
   angle: Angle360
 ): number | null {
-  if (angle === 0) return null;
+  if (mirror === 0 && angle === 0) return null;
   for (const family of ROTATION_FAMILIES) {
     const idx = family.codes.indexOf(code);
     if (idx === -1) continue;
@@ -125,8 +151,19 @@ function findRotationFamilyResult(
       return true;
     });
     if (!allMatch) continue;
-    const steps = angle / 90;
-    return family.codes[(idx + steps) % 4];
+    const idxAfterRotate = (idx + angle / 90) % 4;
+    let idxFinal: number;
+    if (mirror === 0) {
+      idxFinal = idxAfterRotate;
+    } else if (mirror === MIRROR_X) {
+      idxFinal = idxAfterRotate ^ 1;
+    } else if (mirror === MIRROR_Y) {
+      idxFinal = ((idxAfterRotate + 2) % 4) ^ 1;
+    } else {
+      // MIRROR_X | MIRROR_Y
+      idxFinal = (idxAfterRotate + 2) % 4;
+    }
+    return family.codes[idxFinal];
   }
   return null;
 }
@@ -144,16 +181,12 @@ function findTransformed(
   if (mirror === 0 && angle === 0) {
     return code
   }
-  // Curated rotation families take priority over the generic bit-exact
-  // search (and only apply when there's no mirroring in play -- combining
-  // a curated rotation with a mirror isn't something these families have
-  // been curated for, so that combination falls through to the generic
-  // search below).
-  if (mirror === 0) {
-    const familyResult = findRotationFamilyResult(charset, code, angle);
-    if (familyResult !== null) {
-      return familyResult;
-    }
+  // Curated families take priority over the generic bit-exact search --
+  // see findFamilyResult's comment for how pure-mirror and mirror+rotate
+  // combinations are derived from the family's curated rotation cycle.
+  const familyResult = findFamilyResult(charset, code, mirror, angle);
+  if (familyResult !== null) {
+    return familyResult;
   }
   // VDC fonts carry 512 glyphs (lower + alt bank).  Search the bank the
   // input glyph lives in so an alt-bank glyph doesn't get collapsed to

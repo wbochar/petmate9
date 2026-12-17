@@ -19,7 +19,7 @@
 const MIRROR_X = 1;
 const MIRROR_Y = 2;
 
-import { Coord2, Transform, Brush, Pixel, Font, MirrorDrawMode } from '../redux/types';
+import { Coord2, Transform, Brush, Pixel, Font, MirrorDrawMode, MirrorDrawSettings } from '../redux/types';
 import { findTransformedChar } from '../redux/brush';
 
 /** One of up to 8 "positions" a mirror mode replicates a paint action to.
@@ -79,6 +79,27 @@ export function getMirrorPositions(mode: MirrorDrawMode): MirrorPosition[] {
   }
 }
 
+/** Mirrors `index` within `[0, dim)`. Most C64/PET/VIC-20/C16/C128 charsets
+ *  have an *odd* height (25 or 23) -- a naive `dim-1-index` reflection
+ *  makes the exact center index map to itself, so 'vertical'/'quadrant'
+ *  modes degenerate to weaker (horizontal-only, or no-op) mirroring right
+ *  at the visually prominent center row, which reads as a "blank"/
+ *  inconsistent seam compared to every other row.
+ *
+ *  Instead, treat only the largest *even* sub-range `[0, evenDim)` as
+ *  mirrorable (every index there gets a genuinely distinct partner -- no
+ *  self-pairing is possible since `evenDim-1` is always odd, so
+ *  `2*index === evenDim-1` has no integer solution). When `dim` is odd,
+ *  the single leftover index (`dim-1`, the last row/col) is excluded from
+ *  mirroring entirely and left unchanged -- pushing the one unavoidable
+ *  "odd one out" to the far edge of the canvas instead of straddling the
+ *  center. */
+function mirrorIndex(index: number, dim: number): number {
+  const evenDim = dim - (dim % 2);
+  if (index >= evenDim) return index;
+  return evenDim - 1 - index;
+}
+
 /** Maps a single grid coordinate through one position's coordinate
  *  transform. `diag` uses a *proportional* transpose (`col`'s fraction of
  *  `width` becomes `row`'s fraction of `height`, and vice versa) rather
@@ -86,7 +107,10 @@ export function getMirrorPositions(mode: MirrorDrawMode): MirrorPosition[] {
  *  majority of charsets here are non-square (40x25, 80x25, 22x23, etc.) --
  *  a literal transpose would go out of bounds. This is exact only when
  *  `width === height`; otherwise it's a visually-reasonable approximation
- *  (flagged in the MirrorDrawMode doc comment in redux/types.ts). */
+ *  (flagged in the MirrorDrawMode doc comment in redux/types.ts). The diag
+ *  formula intentionally still uses the raw `width`/`height` (not
+ *  `mirrorIndex`'s evened dimension) -- it's a proportional scale, not a
+ *  strict pairing, so it has no analogous self-mapping issue. */
 export function applyPositionToGrid(
   coord: Coord2,
   width: number,
@@ -100,8 +124,8 @@ export function applyPositionToGrid(
     row = newRow;
     col = newCol;
   }
-  if (pos.flipX) col = width - 1 - col;
-  if (pos.flipY) row = height - 1 - row;
+  if (pos.flipX) col = mirrorIndex(col, width);
+  if (pos.flipY) row = mirrorIndex(row, height);
   return { row, col };
 }
 
@@ -141,6 +165,37 @@ export function computeMirroredCoords(
   mode: MirrorDrawMode,
 ): Coord2[] {
   return computeMirroredPositions(coord, width, height, mode).map((p) => p.coord);
+}
+
+/** Expands a list of preview pixels (anything with `row`/`col`/`code`, e.g.
+ *  `LinePixel` from `utils/chunkyLine.ts`) to include their mirrored
+ *  copies, for live *preview* overlays (e.g. the Lines/LinesDraw in-
+ *  progress drag preview, and the Link-Line shift-mode preview) -- so the
+ *  kaleidoscope effect is visible before the stroke is actually committed,
+ *  matching what the dispatch wrapper (mirrorDrawDispatch.ts) will paint.
+ *  Returns `pixels` unchanged when mode is 'off'. Unlike the real paint
+ *  path, this doesn't need undo-grouping or changeMap-style conflict
+ *  resolution -- it's purely transient, redrawn every frame -- so it just
+ *  concatenates every mirrored copy alongside the originals. */
+export function mirrorLinePixelsForPreview<T extends { row: number; col: number; code: number }>(
+  pixels: T[],
+  width: number,
+  height: number,
+  mirrorDraw: MirrorDrawSettings,
+  font: Font,
+): T[] {
+  if (mirrorDraw.mode === 'off' || pixels.length === 0) return pixels;
+  const expanded: T[] = [];
+  for (const px of pixels) {
+    const positions = computeMirroredPositions({ row: px.row, col: px.col }, width, height, mirrorDraw.mode);
+    for (const { coord, transform } of positions) {
+      const code = mirrorDraw.fidelity === 'visualMirror'
+        ? findTransformedChar(font, px.code, transform)
+        : px.code;
+      expanded.push({ ...px, row: coord.row, col: coord.col, code });
+    }
+  }
+  return expanded;
 }
 
 /** Computes the mirrored top-left anchor of a stamped brush rectangle for

@@ -75,7 +75,7 @@ import {
 import { fadeApply as fadeApplyImpl } from "./editorTools/fadeTools";
 import { createMirrorAwareFramebufferDispatch } from "./editorTools/mirrorDrawDispatch";
 import { findTransformedChar } from "../redux/brush";
-import { computeMirroredPositions } from "../utils/mirrorDraw";
+import { computeMirroredPositions, mirrorLinePixelsForPreview } from "../utils/mirrorDraw";
 
 import styles from "./Editor.module.css";
 import {
@@ -2331,7 +2331,7 @@ export class FramebufferView extends Component<
           }
           overlays = (
             <LinePreviewOverlay
-              pixels={previewPixels}
+              pixels={mirrorLinePixelsForPreview(previewPixels, this.props.framebufWidth, this.props.framebufHeight, this.props.mirrorDraw, this.props.font)}
               font={this.props.font}
               colorPalette={this.props.colorPalette}
               textColor={this.currentPaintColor()}
@@ -2376,7 +2376,7 @@ export class FramebufferView extends Component<
       const previewPixels = this.buildLinkLinePreviewPixels(anchor, hover);
       overlays = (
         <LinePreviewOverlay
-          pixels={previewPixels}
+          pixels={mirrorLinePixelsForPreview(previewPixels, this.props.framebufWidth, this.props.framebufHeight, this.props.mirrorDraw, this.props.font)}
           font={this.props.font}
           colorPalette={this.props.colorPalette}
           textColor={this.currentPaintColor()}
@@ -3157,12 +3157,14 @@ class Editor extends Component<EditorProps & EditorDispatch> {
               </CollapsiblePanel>
             )}
           />
-          <CollapsiblePanel title="Mirror Draw">
-            <MirrorDrawPanel
-              mirrorDraw={this.props.mirrorDraw}
-              onChange={(patch) => this.props.Settings.applyMirrorDrawImmediate(patch)}
-            />
-          </CollapsiblePanel>
+          {this.props.mirrorDraw.mode !== 'off' && (
+            <CollapsiblePanel title="Mirror Draw">
+              <MirrorDrawPanel
+                mirrorDraw={this.props.mirrorDraw}
+                onChange={(patch) => this.props.Settings.applyMirrorDrawImmediate(patch)}
+              />
+            </CollapsiblePanel>
+          )}
           {this.props.selectedTool === Tool.LinesDraw && (
             <CollapsiblePanel title="Lines">
               <LineDrawPanel />

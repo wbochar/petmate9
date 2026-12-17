@@ -141,25 +141,34 @@ describe('createMirrorAwareFramebufferDispatch: setPixels (bulk)', () => {
     expect(recorded).toHaveLength(1);
     const action = recorded[0];
     expect(action.undoId).toBe(42);
-    // height=25 -> vertical mirror: row -> 24-row
+    // height=25 -> evenDim=24 -> vertical mirror: row -> 23-row
     expect(action.data).toEqual([
       { row: 2, col: 1, screencode: 10 },
-      { row: 22, col: 1, screencode: 10 },
+      { row: 21, col: 1, screencode: 10 },
       { row: 3, col: 1, screencode: 11 },
-      { row: 21, col: 1, screencode: 11 },
+      { row: 20, col: 1, screencode: 11 },
     ]);
   });
 });
 
 describe('createMirrorAwareFramebufferDispatch: toggleVdcAttr', () => {
-  it('dedupes a cell that sits on the mirror line, avoiding a double XOR', () => {
-    // height=25 -> center row is 12.
+  it('dedupes on the single excluded edge row (the last row, when height is odd), avoiding a double XOR', () => {
+    // height=25 -> evenDim=24 -> row 24 is the one excluded/unpaired edge row.
+    const state = makeState({ mode: 'vertical', fidelity: 'copy', stampOrientation: 'translate' });
+    const { dispatch, recorded } = makeDispatchHarness(() => state);
+    const fb = createMirrorAwareFramebufferDispatch(dispatch);
+    fb.toggleVdcAttr({ row: 24, col: 5, mask: 0x40 }, 3, 0);
+    expect(recorded).toHaveLength(1);
+    expect(recorded[0]).toEqual(Framebuffer.actions.toggleVdcAttr({ row: 24, col: 5, mask: 0x40 }, 3, 0));
+  });
+
+  it('toggles both rows straddling the true center independently (no self-pairing there anymore)', () => {
     const state = makeState({ mode: 'vertical', fidelity: 'copy', stampOrientation: 'translate' });
     const { dispatch, recorded } = makeDispatchHarness(() => state);
     const fb = createMirrorAwareFramebufferDispatch(dispatch);
     fb.toggleVdcAttr({ row: 12, col: 5, mask: 0x40 }, 3, 0);
-    expect(recorded).toHaveLength(1);
-    expect(recorded[0]).toEqual(Framebuffer.actions.toggleVdcAttr({ row: 12, col: 5, mask: 0x40 }, 3, 0));
+    expect(recorded).toHaveLength(2);
+    expect(recorded.map((a: any) => a.data.row).sort((a: number, b: number) => a - b)).toEqual([11, 12]);
   });
 
   it('dispatches one toggle per distinct mirrored position, same undoId', () => {
@@ -169,7 +178,7 @@ describe('createMirrorAwareFramebufferDispatch: toggleVdcAttr', () => {
     fb.toggleVdcAttr({ row: 5, col: 5, mask: 0x40 }, 3, 0);
     expect(recorded).toHaveLength(2);
     expect(recorded.every((a: any) => a.undoId === 3 && a.framebufIndex === 0)).toBe(true);
-    expect(recorded.map((a: any) => a.data.row).sort((a: number, b: number) => a - b)).toEqual([5, 19]); // 24-5=19
+    expect(recorded.map((a: any) => a.data.row).sort((a: number, b: number) => a - b)).toEqual([5, 18]); // evenDim=24 -> 23-5=18
   });
 });
 

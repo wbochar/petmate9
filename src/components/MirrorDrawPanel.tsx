@@ -4,8 +4,11 @@ import { MirrorDrawMode, MirrorDrawFidelity, MirrorDrawStampOrientation, MirrorD
 import { buttonA11yProps } from '../utils/a11y';
 import { btnStyle, activeBtnStyle } from './panelButtonStyles';
 
+// 'off' is deliberately excluded -- this panel only renders while a mode is
+// already active (Editor.tsx gates it on `mirrorDraw.mode !== 'off'`), and
+// the Toolbar's Mirror Draw icon is the on/off toggle, so there's never a
+// moment where this selector needs to offer or display "Off" itself.
 const MODE_OPTIONS: { value: MirrorDrawMode; label: string }[] = [
-  { value: 'off', label: 'Off' },
   { value: 'horizontal', label: 'Horizontal' },
   { value: 'vertical', label: 'Vertical' },
   { value: 'quadrant', label: 'Quadrant' },

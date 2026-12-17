@@ -14,8 +14,9 @@ import {
   computeMirroredPositions,
   mirrorBrushDestRegion,
   reorderBrushPixels,
+  mirrorLinePixelsForPreview,
 } from './mirrorDraw';
-import { Coord2, Font, Brush } from '../redux/types';
+import { Coord2, Font, Brush, MirrorDrawSettings } from '../redux/types';
 
 function makeTrivialFont(): Font {
   const bits: number[] = [];
@@ -61,9 +62,19 @@ describe('applyPositionToGrid', () => {
     const [, flipX] = getMirrorPositions('horizontal');
     expect(applyPositionToGrid({ row: 5, col: 3 }, W, H, flipX)).toEqual({ row: 5, col: 36 });
   });
-  it('flipY reflects the row only', () => {
+  it('flipY reflects the row only (using the evened sub-range, not a literal height-1-row)', () => {
     const [, flipY] = getMirrorPositions('vertical');
-    expect(applyPositionToGrid({ row: 5, col: 3 }, W, H, flipY)).toEqual({ row: 19, col: 3 });
+    // height=25 is odd -> evenDim=24, mirror = 23-row, not 24-row.
+    expect(applyPositionToGrid({ row: 5, col: 3 }, W, H, flipY)).toEqual({ row: 18, col: 3 });
+  });
+  it('flipY leaves the single excluded edge row (the last row, when height is odd) unchanged', () => {
+    const [, flipY] = getMirrorPositions('vertical');
+    expect(applyPositionToGrid({ row: 24, col: 3 }, W, H, flipY)).toEqual({ row: 24, col: 3 });
+  });
+  it('flipY pairs the two rows straddling the true center, instead of self-mapping the center row', () => {
+    const [, flipY] = getMirrorPositions('vertical');
+    expect(applyPositionToGrid({ row: 11, col: 3 }, W, H, flipY)).toEqual({ row: 12, col: 3 });
+    expect(applyPositionToGrid({ row: 12, col: 3 }, W, H, flipY)).toEqual({ row: 11, col: 3 });
   });
   it('diag performs an exact transpose on a square grid', () => {
     const diagPos = getMirrorPositions('kaleidoscope8').find((p) => p.diag && !p.flipX && !p.flipY)!;
@@ -91,18 +102,40 @@ describe('computeMirroredCoords', () => {
     ]);
   });
 
-  it('vertical dedupes when the coordinate sits exactly on the (odd-height) center row', () => {
-    // height=25 -> center row is 12 (flipY(12) = 24-12 = 12).
+  it('vertical pairs the two rows straddling the true center (no self-pairing)', () => {
+    // height=25 -> evenDim=24 -> rows 11 and 12 straddle the center and
+    // pair with each other, rather than row 12 mapping to itself.
+    expect(computeMirroredCoords({ row: 11, col: 3 }, W, H, 'vertical')).toEqual([
+      { row: 11, col: 3 },
+      { row: 12, col: 3 },
+    ]);
     expect(computeMirroredCoords({ row: 12, col: 3 }, W, H, 'vertical')).toEqual([
       { row: 12, col: 3 },
+      { row: 11, col: 3 },
     ]);
   });
 
-  it('quadrant dedupes the two positions that land on the center row', () => {
+  it('vertical dedupes only on the single excluded edge row (the last row, when height is odd)', () => {
+    expect(computeMirroredCoords({ row: 24, col: 3 }, W, H, 'vertical')).toEqual([
+      { row: 24, col: 3 },
+    ]);
+  });
+
+  it('quadrant produces 4 distinct positions at the former "center row" (no dedup there anymore)', () => {
     const result = computeMirroredCoords({ row: 12, col: 3 }, W, H, 'quadrant');
     expect(result).toEqual([
       { row: 12, col: 3 },
       { row: 12, col: 36 },
+      { row: 11, col: 3 },
+      { row: 11, col: 36 },
+    ]);
+  });
+
+  it('quadrant dedupes only at the single excluded edge row', () => {
+    const result = computeMirroredCoords({ row: 24, col: 3 }, W, H, 'quadrant');
+    expect(result).toEqual([
+      { row: 24, col: 3 },
+      { row: 24, col: 36 },
     ]);
   });
 
@@ -111,12 +144,12 @@ describe('computeMirroredCoords', () => {
     expect(result).toEqual([
       { row: 3, col: 7 },
       { row: 3, col: 32 },
-      { row: 21, col: 7 },
-      { row: 21, col: 32 },
+      { row: 20, col: 7 },
+      { row: 20, col: 32 },
       { row: 4, col: 5 },
       { row: 4, col: 34 },
-      { row: 20, col: 5 },
-      { row: 20, col: 34 },
+      { row: 19, col: 5 },
+      { row: 19, col: 34 },
     ]);
     // All 8 must be unique.
     const keys = new Set(result.map((c) => `${c.row},${c.col}`));
@@ -128,8 +161,8 @@ describe('computeMirroredCoords', () => {
     expect(result).toEqual([
       { row: 0, col: 0 },
       { row: 0, col: 39 },
-      { row: 24, col: 0 },
-      { row: 24, col: 39 },
+      { row: 23, col: 0 },
+      { row: 23, col: 39 },
     ]);
   });
 });
@@ -141,6 +174,37 @@ describe('computeMirroredPositions', () => {
       { coord: { row: 5, col: 3 }, transform: { rotate: 0, mirror: 0 } },
       { coord: { row: 5, col: 36 }, transform: { rotate: 0, mirror: 1 } }, // MIRROR_X
     ]);
+  });
+});
+
+describe('mirrorLinePixelsForPreview', () => {
+  const W = 40, H = 25;
+  const font = makeTrivialFont();
+  const OFF: MirrorDrawSettings = { mode: 'off', fidelity: 'copy', stampOrientation: 'translate' };
+
+  it('returns the input array unchanged (same reference) when mode is off', () => {
+    const pixels = [{ row: 5, col: 3, code: 65 }];
+    expect(mirrorLinePixelsForPreview(pixels, W, H, OFF, font)).toBe(pixels);
+  });
+
+  it('expands every pixel into its mirrored copies, preserving the code when fidelity is copy', () => {
+    const mirrorDraw: MirrorDrawSettings = { mode: 'horizontal', fidelity: 'copy', stampOrientation: 'translate' };
+    const pixels = [
+      { row: 5, col: 3, code: 65, color: 2 },
+      { row: 6, col: 4, code: 66, color: 3 },
+    ];
+    const result = mirrorLinePixelsForPreview(pixels, W, H, mirrorDraw, font);
+    expect(result).toEqual([
+      { row: 5, col: 3, code: 65, color: 2 },
+      { row: 5, col: 36, code: 65, color: 2 },
+      { row: 6, col: 4, code: 66, color: 3 },
+      { row: 6, col: 35, code: 66, color: 3 },
+    ]);
+  });
+
+  it('returns the empty array unchanged', () => {
+    const mirrorDraw: MirrorDrawSettings = { mode: 'quadrant', fidelity: 'copy', stampOrientation: 'translate' };
+    expect(mirrorLinePixelsForPreview([], W, H, mirrorDraw, font)).toEqual([]);
   });
 });
 
@@ -156,9 +220,10 @@ describe('mirrorBrushDestRegion', () => {
 
   it('mirrors a rectangle anchor under a pure vertical flip', () => {
     const [, flipY] = getMirrorPositions('vertical');
-    // Rectangle spans rows [2..4] (height 3); mirrored it must span [20..22].
+    // Rectangle spans rows [2..4] (height 3) on a height=25 canvas
+    // (evenDim=24); mirrored it must span [19..21].
     const dest = mirrorBrushDestRegion({ row: 2, col: 3 }, 4, 3, W, H, flipY);
-    expect(dest).toEqual({ row: 20, col: 3 });
+    expect(dest).toEqual({ row: 19, col: 3 });
   });
 
   it('identity leaves the anchor unchanged', () => {

@@ -116,6 +116,87 @@ describe('findTransformedChar rotation families', () => {
     const font: Font = { bits, charOrder: Array.from({ length: 256 }, (_, i) => i) };
     expect(findTransformedChar(font, 0x5F, { mirror: 0, rotate: 180 })).toBe(0x5F);
   });
+
+  // Regression (Mirror Draw 'vertical'/'quadrant' modes): a pure mirror
+  // (rotate=0) previously bypassed this curated family entirely (the old
+  // `findTransformed` only consulted it when `mirror === 0`), so these
+  // transforms fell through to the generic bit-exact search -- which fails
+  // for this family since only the 0°/90° and 180°/270° pairs are bit-exact
+  // matches of each other (see the family's own doc comment). All of the
+  // expected targets below were cross-checked against the real C64 upper
+  // charset bytes (assets/c64-charset-upper.bin) before being hardcoded.
+  it('resolves pure MIRROR_X (quadrant/horizontal mode) via the family: 5F<->69, DF<->E9', () => {
+    const font = makeDiagonalFamilyFont();
+    const mirrorX: Transform = { mirror: 1, rotate: 0 };
+    expect(findTransformedChar(font, 0x5F, mirrorX)).toBe(0x69);
+    expect(findTransformedChar(font, 0x69, mirrorX)).toBe(0x5F);
+    expect(findTransformedChar(font, 0xDF, mirrorX)).toBe(0xE9);
+    expect(findTransformedChar(font, 0xE9, mirrorX)).toBe(0xDF);
+  });
+
+  it('resolves pure MIRROR_Y (quadrant/vertical mode) via the family: 5F->E9, 69->DF, DF->69, E9->5F', () => {
+    const font = makeDiagonalFamilyFont();
+    const mirrorY: Transform = { mirror: 2, rotate: 0 };
+    expect(findTransformedChar(font, 0x5F, mirrorY)).toBe(0xE9);
+    expect(findTransformedChar(font, 0x69, mirrorY)).toBe(0xDF);
+    expect(findTransformedChar(font, 0xDF, mirrorY)).toBe(0x69);
+    expect(findTransformedChar(font, 0xE9, mirrorY)).toBe(0x5F);
+  });
+
+  it('resolves MIRROR_X|MIRROR_Y (quadrant mode\'s 4th position) via the family: 5F<->DF, 69<->E9', () => {
+    const font = makeDiagonalFamilyFont();
+    const mirrorXY: Transform = { mirror: 3, rotate: 0 };
+    expect(findTransformedChar(font, 0x5F, mirrorXY)).toBe(0xDF);
+    expect(findTransformedChar(font, 0x69, mirrorXY)).toBe(0xE9);
+    expect(findTransformedChar(font, 0xDF, mirrorXY)).toBe(0x5F);
+    expect(findTransformedChar(font, 0xE9, mirrorXY)).toBe(0x69);
+  });
+
+  it('resolves kaleidoscope8\'s diagonal mirror+rotate combos via the family', () => {
+    const font = makeDiagonalFamilyFont();
+    // {rotate:90, mirror:MIRROR_X}: 5F and DF self-map, 69<->E9 swap.
+    expect(findTransformedChar(font, 0x5F, { mirror: 1, rotate: 90 })).toBe(0x5F);
+    expect(findTransformedChar(font, 0x69, { mirror: 1, rotate: 90 })).toBe(0xE9);
+    expect(findTransformedChar(font, 0xDF, { mirror: 1, rotate: 90 })).toBe(0xDF);
+    expect(findTransformedChar(font, 0xE9, { mirror: 1, rotate: 90 })).toBe(0x69);
+    // {rotate:270, mirror:MIRROR_X}: 69 and E9 self-map, 5F<->DF swap.
+    expect(findTransformedChar(font, 0x5F, { mirror: 1, rotate: 270 })).toBe(0xDF);
+    expect(findTransformedChar(font, 0x69, { mirror: 1, rotate: 270 })).toBe(0x69);
+    expect(findTransformedChar(font, 0xDF, { mirror: 1, rotate: 270 })).toBe(0x5F);
+    expect(findTransformedChar(font, 0xE9, { mirror: 1, rotate: 270 })).toBe(0xE9);
+  });
+});
+
+describe('findTransformedChar edge-piece line pairs ($63/$64 top/bottom, $74/$6A left/right)', () => {
+  // These are NOT curated ROTATION_FAMILIES members -- this locks in that
+  // they already resolve correctly via the generic bit-exact search alone
+  // (verified against the real C64 upper charset: mirrorX($74) === $6A and
+  // mirrorY($63) === $64, bit for bit, with no approximation needed).
+  function makeEdgePieceFont(): Font {
+    const bits: number[] = new Array(256 * 8).fill(0);
+    const place = (code: number, rows: number[]) => {
+      for (let i = 0; i < 8; i++) bits[code * 8 + i] = rows[i];
+    };
+    place(0x63, [0xFF, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]); // top edge
+    place(0x64, [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xFF]); // bottom edge
+    place(0x6A, new Array(8).fill(0x03)); // right edge (2px wide)
+    place(0x74, new Array(8).fill(0xC0)); // left edge (2px wide)
+    return { bits, charOrder: Array.from({ length: 256 }, (_, i) => i) };
+  }
+
+  it('mirrors the left/right edge pair horizontally', () => {
+    const font = makeEdgePieceFont();
+    const mirrorX: Transform = { mirror: 1, rotate: 0 };
+    expect(findTransformedChar(font, 0x74, mirrorX)).toBe(0x6A);
+    expect(findTransformedChar(font, 0x6A, mirrorX)).toBe(0x74);
+  });
+
+  it('mirrors the top/bottom edge pair vertically', () => {
+    const font = makeEdgePieceFont();
+    const mirrorY: Transform = { mirror: 2, rotate: 0 };
+    expect(findTransformedChar(font, 0x63, mirrorY)).toBe(0x64);
+    expect(findTransformedChar(font, 0x64, mirrorY)).toBe(0x63);
+  });
 });
 
 describe('findInverseChar', () => {
