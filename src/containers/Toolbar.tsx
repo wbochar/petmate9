@@ -24,10 +24,11 @@ import {
   getSettingsCurrentVic20ColorPalette,
   getSettingsCurrentPetColorPalette,
   getSettingsCurrentTedColorPalette,
+  getSettingsMirrorDraw,
 } from "../redux/settingsSelectors";
 import * as Root from "../redux/root";
 import { framebufIndexMergeProps } from "../redux/utils";
-import { Tool, Rgb, RootState, FramebufUIState, UltimateDetectedMode, UltimateMachineType } from "../redux/types";
+import { Tool, Rgb, RootState, FramebufUIState, UltimateDetectedMode, UltimateMachineType, MirrorDrawSettings } from "../redux/types";
 import { vdcPalette } from "../utils/palette";
 import { resolveColumnMode } from "../utils/platformChecks";
 
@@ -49,6 +50,7 @@ import {
   faGripLines,
   faVectorSquare,
   faAdjust,
+  faSnowflake,
 } from "@fortawesome/free-solid-svg-icons";
 import { faFlipboard } from "@fortawesome/free-brands-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
@@ -515,6 +517,7 @@ interface ToolbarSelectorProps {
   ultimateMode: UltimateDetectedMode;
   ultimateLastContactedAt: string | null;
   ultimateAddress: string;
+  mirrorDraw: MirrorDrawSettings;
 }
 
 interface ToolbarViewProps extends ToolbarSelectorProps {
@@ -838,6 +841,13 @@ export class ToolbarView extends Component<
           selectedColorOnly={true}
           extraStyle={{ color: 'var(--toolbar-icon-guide-border-color)' }}
         />
+        <Icon
+          onIconClick={() => this.props.Toolbar.toggleMirrorDraw()}
+          iconName={faSnowflake}
+          tooltip="Mirror Draw"
+          selected={this.props.mirrorDraw.mode !== 'off'}
+          selectedColorOnly={true}
+        />
         {!isVDC80 && (
           <>
             <Icon
@@ -993,6 +1003,7 @@ const mapStateToProps = (state: RootState): ToolbarSelectorProps => {
     ultimateMode: state.toolbar.ultimateMode,
     ultimateLastContactedAt: state.toolbar.ultimateLastContactedAt,
     ultimateAddress: state.settings.saved.ultimateAddress,
+    mirrorDraw: getSettingsMirrorDraw(state),
   };
 };
 export default connect(

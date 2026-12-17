@@ -70,6 +70,7 @@ function makeProps(): any {
     ultimateMode: null,
     ultimateLastContactedAt: null,
     ultimateAddress: '',
+    mirrorDraw: { mode: 'off', fidelity: 'copy', stampOrientation: 'translate' },
     Framebuffer: { setBackgroundColor: jest.fn(), setBorderColor: jest.fn(), setBorderOn: jest.fn() },
     Toolbar: {
       setSelectedTool: jest.fn(),
@@ -77,6 +78,7 @@ function makeProps(): any {
       setShowResizeSettings: jest.fn(),
       clearCanvas: jest.fn(),
       setGuideLayerVisible: jest.fn(),
+      toggleMirrorDraw: jest.fn(),
       setAllBorder: jest.fn(),
       setAllBorderFlip: jest.fn(),
       setShowSettings: jest.fn(),

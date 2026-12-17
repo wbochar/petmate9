@@ -24,6 +24,7 @@ import {
   ConvertSettings,
   CustomFadeSource,
   FadePresetToggles,
+  MirrorDrawSettings,
 } from './types'
 import {
   defaultLinePresets,
@@ -81,6 +82,7 @@ const SET_CUSTOM_FADE_SOURCES = 'SET_CUSTOM_FADE_SOURCES'
 const SET_FADE_SOURCE_TOGGLES = 'SET_FADE_SOURCE_TOGGLES'
 const SET_TEXTURE_PRESETS_BY_GROUP_SETTING = 'SET_TEXTURE_PRESETS_BY_GROUP_SETTING'
 const SET_KEYBINDINGS = 'SET_KEYBINDINGS'
+const SET_MIRROR_DRAW = 'SET_MIRROR_DRAW'
 const MERGE_EXTERNAL = 'MERGE_EXTERNAL'
 
 //const CONFIG_FILE_VERSION = 1
@@ -138,6 +140,11 @@ import {
 } from '../utils/ultimateAddress';
 
 const defaultUltimateAddress = 'http://192.168.1.64';
+const defaultMirrorDraw: MirrorDrawSettings = {
+  mode: 'off',
+  fidelity: 'copy',
+  stampOrientation: 'translate',
+};
 const initialState: RSettings = {
   palettes: fp.mkArray(4, () => fp.mkArray(16, i => i)),
   vic20palettes: fp.mkArray(2, () => fp.mkArray(16, i => i)),
@@ -168,6 +175,7 @@ const initialState: RSettings = {
   fadeSourceTogglesByGroup: buildGroupedFadeToggles(),
   texturePresetsByGroup: buildGroupedTexturePresets(),
   keybindings: buildDefaultKeybindings(),
+  mirrorDraw: defaultMirrorDraw,
 }
 
 // --- Dirty key tracking for multi-instance safety ---
@@ -341,6 +349,7 @@ function fromJson(json: SettingsJson): RSettings {
     // current platform default (handles both fresh installs and app updates
     // that add new remappable actions).
     keybindings: normalizeKeybindings(json.keybindings),
+    mirrorDraw: json.mirrorDraw === undefined ? init.mirrorDraw : { ...init.mirrorDraw, ...json.mirrorDraw },
   }
 }
 
@@ -450,6 +459,9 @@ interface SetCharPanelBgModeArgs extends BranchArgs {
 interface SetKeybindingsArgs extends BranchArgs {
   keybindings: Record<string, string>;
 }
+interface SetMirrorDrawArgs extends BranchArgs {
+  mirrorDraw: MirrorDrawSettings;
+}
 
 const actionCreators = {
   load: (data: SettingsJson) => createAction(LOAD, fromJson(data)),
@@ -486,6 +498,7 @@ const actionCreators = {
   setTexturePresetsByGroupSettingAction: (map: Record<string, TexturePreset[]>) =>
     createAction(SET_TEXTURE_PRESETS_BY_GROUP_SETTING, map),
   setKeybindings: (data: SetKeybindingsArgs) => createAction(SET_KEYBINDINGS, data),
+  setMirrorDraw: (data: SetMirrorDrawArgs) => createAction(SET_MIRROR_DRAW, data),
   /** Merge externally-changed keys into both branches (file-watcher). */
   mergeExternal: (data: Partial<RSettings>) => createAction(MERGE_EXTERNAL, data),
 };
@@ -657,6 +670,22 @@ function applyKeybindingsImmediate(keybindings: Record<string, string>): ThunkAc
   };
 }
 
+// Apply a Mirror Draw settings patch (mode/fidelity/stampOrientation)
+// immediately to both branches and persist, without going through the
+// Settings dialog editing/save flow (mirrors applyShowTransparencyImmediate).
+// Accepts a partial patch so the toolbar panel can change one field at a
+// time and the keyboard shortcut can flip just `mode` without clobbering
+// the user's chosen fidelity/stampOrientation.
+function applyMirrorDrawImmediate(patch: Partial<MirrorDrawSettings>): ThunkAction<void, RootState, undefined, Action> {
+  return (dispatch, getState) => {
+    const next: MirrorDrawSettings = { ...getState().settings.saved.mirrorDraw, ...patch };
+    markDirty('mirrorDraw');
+    dispatch(actionCreators.setMirrorDraw({ branch: 'saved', mirrorDraw: next }));
+    dispatch(actionCreators.setMirrorDraw({ branch: 'editing', mirrorDraw: next }));
+    mergeAndSaveSettings(getState().settings.saved);
+  };
+}
+
 // Expose defaults so the Preferences UI can offer per-tab reset
 export const defaultSettings = initialState;
 
@@ -667,6 +696,7 @@ export const actions = {
   applyThemeImmediate,
   applyShowTransparencyImmediate,
   applyKeybindingsImmediate,
+  applyMirrorDrawImmediate,
   persistLinePresets,
   persistBoxPresetsByGroup,
   persistTexturePresetsByGroup,
@@ -901,6 +931,11 @@ export function reducer(
     case SET_KEYBINDINGS: {
       return updateBranch(state, action.data.branch, {
         keybindings: action.data.keybindings
+      });
+    }
+    case SET_MIRROR_DRAW: {
+      return updateBranch(state, action.data.branch, {
+        mirrorDraw: action.data.mirrorDraw
       });
     }
     case MERGE_EXTERNAL: {

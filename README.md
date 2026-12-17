@@ -1,6 +1,6 @@
 # Petmate 9 PETSCII Editor
 
-## wbochar current version: 0.9.26
+## wbochar current version: 0.9.27
 
 For binaries on Windows (x64), MacOS (Intel/AMD),Linux (DEB/APPIMAGE)
 Go to: [https://wbochar.com/petmate9](https://wbochar.com/petmate9)

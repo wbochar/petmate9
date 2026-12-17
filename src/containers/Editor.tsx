@@ -45,6 +45,7 @@ import {
   getSettingsShiftDrawingMode,
   getSettingsVdcBlinkIntervalMs,
   getSettingsShowTransparency,
+  getSettingsMirrorDraw,
 } from "../redux/settingsSelectors";
 
 import { framebufIndexMergeProps } from "../redux/utils";
@@ -72,6 +73,9 @@ import {
   commitCircleDrag as commitCircleDragImpl,
 } from "./editorTools/lineCircleTools";
 import { fadeApply as fadeApplyImpl } from "./editorTools/fadeTools";
+import { createMirrorAwareFramebufferDispatch } from "./editorTools/mirrorDrawDispatch";
+import { findTransformedChar } from "../redux/brush";
+import { computeMirroredPositions } from "../utils/mirrorDraw";
 
 import styles from "./Editor.module.css";
 import {
@@ -101,6 +105,7 @@ import {
   TRANSPARENT_SCREENCODE,
   VDC_TRANSPARENT_SCREENCODE,
   TextureDrawMode,
+  MirrorDrawSettings,
 } from "../redux/types";
 import * as settings from "../redux/settings";
 import GuideLayerPanel, { GuideHeaderControls } from "../components/GuideLayerPanel";
@@ -111,6 +116,7 @@ import LinesPanel, { SeparatorHeaderControls } from "../components/LinesPanel";
 import BoxesPanel, { BoxesHeaderControls } from "../components/BoxesPanel";
 import TexturePanel, { TextureHeaderControls } from "../components/TexturePanel";
 import LineDrawPanel from "../components/LineDrawPanel";
+import MirrorDrawPanel from "../components/MirrorDrawPanel";
 import { ConvertResult } from "../utils/petsciiConverter";
 import { getPixelStretchX, resolveColumnMode } from "../utils/platformChecks";
 
@@ -256,6 +262,7 @@ interface FramebufferViewProps {
   lineDrawPoints: Coord2[];
   guideLayerDragOffset: { dx: number; dy: number } | null;
   showTransparency: boolean;
+  mirrorDraw: import('../redux/types').MirrorDrawSettings;
 
   onCharPosChanged: (args: { isActive: boolean; charPos: Coord2 }) => void;
 
@@ -2444,20 +2451,42 @@ export class FramebufferView extends Component<
         const previewColor = colorHighlight !== undefined
           ? colorHighlight
           : fbEffective.color;
+        // Mirror Draw: show a ghost preview at every mirrored position too,
+        // so the kaleidoscope effect is visible before the user actually
+        // paints. Reuses the same CharPreviewOverlay component, just
+        // rendered once per mirrored position -- cheap at these canvas
+        // sizes (at most 8 positions). With fidelity 'visualMirror', each
+        // ghost shows the glyph that position's paint would actually
+        // commit, via the same findTransformedChar lookup the dispatch
+        // wrapper (mirrorDrawDispatch.ts) uses for the real paint.
+        const mirrorDraw = this.props.mirrorDraw;
+        const mirrorPositions = mirrorDraw.mode === 'off'
+          ? [{ coord: cp, transform: { mirror: 0, rotate: 0 as const } }]
+          : computeMirroredPositions(cp, this.props.framebufWidth, this.props.framebufHeight, mirrorDraw.mode);
         charPreviewOverlay = (
-          <CharPreviewOverlay
-            charPos={cp}
-            screencode={previewScreencode}
-            textColor={previewColor}
-            font={this.props.font}
-            colorPalette={this.props.colorPalette}
-            framebufWidth={this.props.framebufWidth}
-            framebufHeight={this.props.framebufHeight}
-            borderOn={this.props.borderOn}
-            backgroundColor={backg}
-            reverse={reverseHighlight}
-            underline={underlineHighlight}
-          />
+          <Fragment>
+            {mirrorPositions.map(({ coord, transform }) => {
+              const screencodeForPos = mirrorDraw.fidelity === 'visualMirror'
+                ? findTransformedChar(this.props.font, previewScreencode, transform)
+                : previewScreencode;
+              return (
+                <CharPreviewOverlay
+                  key={`${coord.row},${coord.col}`}
+                  charPos={coord}
+                  screencode={screencodeForPos}
+                  textColor={previewColor}
+                  font={this.props.font}
+                  colorPalette={this.props.colorPalette}
+                  framebufWidth={this.props.framebufWidth}
+                  framebufHeight={this.props.framebufHeight}
+                  borderOn={this.props.borderOn}
+                  backgroundColor={backg}
+                  reverse={reverseHighlight}
+                  underline={underlineHighlight}
+                />
+              );
+            })}
+          </Fragment>
         );
       }
     }
@@ -2764,11 +2793,12 @@ const FramebufferCont = connect(
       vdcPaintFlags: charset === 'c128vdc' ? state.toolbar.vdcPaintFlags : 0,
       c16PaintBlink: charset.startsWith('c16') ? state.toolbar.c16PaintBlink : false,
       vdcBlinkIntervalMs: getSettingsVdcBlinkIntervalMs(state),
+      mirrorDraw: getSettingsMirrorDraw(state),
     };
   },
   (dispatch) => {
     return {
-      Framebuffer: Framebuffer.bindDispatch(dispatch),
+      Framebuffer: createMirrorAwareFramebufferDispatch(dispatch),
       Toolbar: Toolbar.bindDispatch(dispatch),
     };
   },
@@ -2806,6 +2836,7 @@ interface EditorProps {
   charPanelBgMode: 'document' | 'global';
   numFgColors: number;
   pixelStretchX: number;
+  mirrorDraw: MirrorDrawSettings;
 }
 // moved from EditorProps
 //zoom: Zoom;
@@ -3126,6 +3157,12 @@ class Editor extends Component<EditorProps & EditorDispatch> {
               </CollapsiblePanel>
             )}
           />
+          <CollapsiblePanel title="Mirror Draw">
+            <MirrorDrawPanel
+              mirrorDraw={this.props.mirrorDraw}
+              onChange={(patch) => this.props.Settings.applyMirrorDrawImmediate(patch)}
+            />
+          </CollapsiblePanel>
           {this.props.selectedTool === Tool.LinesDraw && (
             <CollapsiblePanel title="Lines">
               <LineDrawPanel />
@@ -3291,6 +3328,7 @@ export default connect(
       numFgColors,
       pixelStretchX,
       font,
+      mirrorDraw: getSettingsMirrorDraw(state),
     };
   },
   (dispatch) => {

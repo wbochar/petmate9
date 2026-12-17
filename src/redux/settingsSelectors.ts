@@ -143,3 +143,7 @@ export const getSettingsCustomFadeSourcesForGroup = (state: RootState, group: st
 export const getSettingsFadeSourceTogglesForGroup = (state: RootState, group: string): Record<string, FadePresetToggles> => {
   return getSettings(state).fadeSourceTogglesByGroup?.[group] ?? {};
 }
+
+export const getSettingsMirrorDraw = (state: RootState) => {
+  return getSettings(state).mirrorDraw;
+}

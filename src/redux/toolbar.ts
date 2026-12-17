@@ -63,6 +63,12 @@ const LOWER_TO_UPPER: Record<string, string> = {
 // Local alias to avoid repeating the import-type syntax further down.
 type RootStateT = import('./types').RootState;
 
+// Remembers the most recent non-'off' Mirror Draw mode so the
+// tool.toggleMirrorDraw shortcut can restore it when toggling back on,
+// without needing its own persisted Settings field. Session-only (not read
+// from or written to Settings) -- intentionally resets on app restart.
+let lastNonOffMirrorMode: import('./types').MirrorDrawMode = 'quadrant';
+
 /** Resolve the preset group for the currently active framebuf. Defaults to
  *  `c64` when no framebuf is active. */
 function getActivePresetGroup(state: RootStateT): string {
@@ -781,6 +787,8 @@ export class Toolbar {
                 const { guideLayerVisible } = getState().toolbar
                 dispatch(Toolbar.actions.setGuideLayerVisible(!guideLayerVisible))
               })
+            } else if (matches('tool.toggleMirrorDraw')) {
+              return dispatch(Toolbar.actions.toggleMirrorDraw())
             }
           }
         }
@@ -1132,6 +1140,24 @@ export class Toolbar {
           dispatch(Toolbar.actions.setSpacebarKey(false))
         }
       }
+    },
+
+    /** Toggle Mirror Draw between 'off' and the last-used non-off split
+     *  mode. Shared by the keyboard shortcut (tool.toggleMirrorDraw) and the
+     *  Toolbar's Mirror Draw icon, so both stay in sync and remember the
+     *  same last-used mode. */
+    toggleMirrorDraw: (): RootStateThunk => {
+      return (dispatch, getState) => {
+        // Lazy require to avoid circular dependency (settings imports toolbar defaults)
+        const settingsMod = require('./settings') as typeof import('./settings');
+        const current = getState().settings.saved.mirrorDraw.mode;
+        if (current === 'off') {
+          dispatch(settingsMod.actions.applyMirrorDrawImmediate({ mode: lastNonOffMirrorMode }));
+        } else {
+          lastNonOffMirrorMode = current;
+          dispatch(settingsMod.actions.applyMirrorDrawImmediate({ mode: 'off' }));
+        }
+      };
     },
 
     /** Switch fade source, saving current toggle settings for the old source

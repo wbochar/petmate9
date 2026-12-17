@@ -284,6 +284,10 @@ export interface Settings {
    *  in `src/keybindings/registry.ts`. Always fully populated (every known
    *  action id has an entry) — see `normalizeKeybindings`. */
   keybindings: Record<string, string>;
+  /** Mirror Draw (kaleidoscope) global drawing mode. A session preference,
+   *  persisted globally like showTransparency -- NOT saved into .petmate
+   *  workspace files. */
+  mirrorDraw: MirrorDrawSettings;
 };
 
 
@@ -353,6 +357,36 @@ export interface FadePresetToggles {
   fadeStepSort: FadeStepSort;
 }
 export type PresetDialogType = 'import-all' | 'clear-presets' | 'import-panel';
+
+/** Mirror Draw (kaleidoscope) global drawing mode -- see src/utils/mirrorDraw.ts
+ *  for the coordinate/glyph transform math and src/redux/toolbar.ts's
+ *  dispatch-layer interception for how every paint tool picks this up.
+ *  - off: disabled (default), every tool behaves exactly as before.
+ *  - horizontal: mirror across a vertical centerline (left/right halves).
+ *  - vertical: mirror across a horizontal centerline (top/bottom halves).
+ *  - quadrant: both axes combined (4-way symmetry).
+ *  - kaleidoscope8: quadrant's 4 positions plus 4 more diagonal-swapped
+ *    positions (8-way symmetry). The diagonal positions use a proportional
+ *    transpose for non-square canvases -- exact only when width===height. */
+export type MirrorDrawMode = 'off' | 'horizontal' | 'vertical' | 'quadrant' | 'kaleidoscope8';
+/** 'copy': mirrored cells get the exact same glyph+color as the source cell.
+ *  'visualMirror': mirrored cells use a visually-flipped glyph where one
+ *  exists (via the same findTransformedChar lookup the Brush tool's own
+ *  mirror/rotate actions already use), falling back to the same glyph
+ *  otherwise. */
+export type MirrorDrawFidelity = 'copy' | 'visualMirror';
+/** Only affects stamp-shaped tools (Brush/Lines/Boxes/Circles/Textures).
+ *  'translate': the stamped shape keeps its original orientation, just
+ *  moved to the mirrored location. 'flip': the stamped shape's pixel
+ *  content is itself reoriented (reflected/rotated) to match each
+ *  mirrored position, for a true kaleidoscope look. */
+export type MirrorDrawStampOrientation = 'translate' | 'flip';
+
+export interface MirrorDrawSettings {
+  mode: MirrorDrawMode;
+  fidelity: MirrorDrawFidelity;
+  stampOrientation: MirrorDrawStampOrientation;
+}
 
 /** Texture canvas pen modes, cycled by the Texture panel's pencil button:
  *  - none:    drag draws a selection box (captures existing canvas content as a brush)
@@ -570,6 +604,9 @@ export interface SettingsJson {
   /** User keyboard shortcut overrides, keyed by action id. May be partial or
    *  missing entirely on older Settings files — see `normalizeKeybindings`. */
   keybindings?: Record<string, string>;
+  /** Mirror Draw (kaleidoscope) global drawing mode. May be partial or
+   *  missing entirely on older Settings files. */
+  mirrorDraw?: Partial<MirrorDrawSettings>;
 }
 
 // Interface describing the custom fonts chunks in

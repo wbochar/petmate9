@@ -103,14 +103,14 @@ export function createFbAction<T extends string, D>(type: T, framebufIndex: numb
 
 
 
-type SetCharParams = Coord2 & {
+export type SetCharParams = Coord2 & {
   screencode?: number,
   color?: number,
   /** VDC-only paint-attribute flag bits (high nibble) ORed into the cell's
    *  attr byte.  Ignored on non-VDC framebufs. */
   attrFlags?: number,
 };
-type SetBrushParams = Coord2 & { brushType: number, brush: Brush, brushColor: number };
+export type SetBrushParams = Coord2 & { brushType: number, brush: Brush, brushColor: number };
 // Every importFile call site (root.ts's fileImport/openImportFile ->
 // importFramebufs, workspace.ts's load()) always passes a fully-formed
 // Framebuf (see IMPORT_FILE's reducer case below, which reads every

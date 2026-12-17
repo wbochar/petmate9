@@ -86,6 +86,107 @@ describe('settings reducer default state', () => {
     const state = defaultState();
     expect(state.saved.showTransparency).toBe(true);
   });
+
+  it('defaults mirrorDraw to off/copy/translate', () => {
+    const state = defaultState();
+    expect(state.saved.mirrorDraw).toEqual({
+      mode: 'off',
+      fidelity: 'copy',
+      stampOrientation: 'translate',
+    });
+  });
+});
+
+describe('mirrorDraw JSON loading', () => {
+  it('falls back to the default when missing from JSON entirely', () => {
+    const state = defaultState();
+    const next = reducer(state, actions.load({}));
+    expect(next.saved.mirrorDraw).toEqual({
+      mode: 'off',
+      fidelity: 'copy',
+      stampOrientation: 'translate',
+    });
+  });
+
+  it('merges a partial mirrorDraw object onto the defaults', () => {
+    const state = defaultState();
+    const next = reducer(state, actions.load({
+      mirrorDraw: { mode: 'quadrant' },
+    }));
+    expect(next.saved.mirrorDraw).toEqual({
+      mode: 'quadrant',
+      fidelity: 'copy',
+      stampOrientation: 'translate',
+    });
+  });
+
+  it('loads a fully-specified mirrorDraw object as-is', () => {
+    const state = defaultState();
+    const next = reducer(state, actions.load({
+      mirrorDraw: { mode: 'kaleidoscope8', fidelity: 'visualMirror', stampOrientation: 'flip' },
+    }));
+    expect(next.saved.mirrorDraw).toEqual({
+      mode: 'kaleidoscope8',
+      fidelity: 'visualMirror',
+      stampOrientation: 'flip',
+    });
+  });
+});
+
+describe('applyMirrorDrawImmediate', () => {
+  it('applies a partial patch to both branches without touching other mirrorDraw fields', () => {
+    let state = defaultState();
+    const fakeStore: any = {
+      getState: () => ({ settings: state }),
+      dispatch: (action: any) => {
+        if (typeof action === 'function') {
+          return action(fakeStore.dispatch, fakeStore.getState);
+        }
+        state = reducer(state, action);
+        return action;
+      },
+    };
+
+    fakeStore.dispatch(actions.applyMirrorDrawImmediate({ fidelity: 'visualMirror' }));
+    expect(state.saved.mirrorDraw).toEqual({
+      mode: 'off',
+      fidelity: 'visualMirror',
+      stampOrientation: 'translate',
+    });
+    expect(state.editing.mirrorDraw).toEqual(state.saved.mirrorDraw);
+
+    // A second, independent patch (as the keyboard shortcut would send for
+    // `mode`) must not clobber the fidelity set above.
+    fakeStore.dispatch(actions.applyMirrorDrawImmediate({ mode: 'quadrant' }));
+    expect(state.saved.mirrorDraw).toEqual({
+      mode: 'quadrant',
+      fidelity: 'visualMirror',
+      stampOrientation: 'translate',
+    });
+  });
+
+  it('persists via the atomic temp-file-then-rename path', () => {
+    const electronImports = require('../utils/electronImports');
+    const mockFs = electronImports.fs as { writeFileSync: jest.Mock; renameSync: jest.Mock };
+    mockFs.writeFileSync.mockClear();
+    mockFs.renameSync.mockClear();
+
+    let state = defaultState();
+    const fakeStore: any = {
+      getState: () => ({ settings: state }),
+      dispatch: (action: any) => {
+        if (typeof action === 'function') {
+          return action(fakeStore.dispatch, fakeStore.getState);
+        }
+        state = reducer(state, action);
+        return action;
+      },
+    };
+
+    fakeStore.dispatch(actions.applyMirrorDrawImmediate({ mode: 'horizontal' }));
+    expect(mockFs.writeFileSync).toHaveBeenCalledTimes(1);
+    expect(mockFs.renameSync).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('LOAD', () => {

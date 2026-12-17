@@ -168,6 +168,7 @@ const TOOL_ACTIONS: KeybindingAction[] = [
   { id: 'tool.selectText', label: 'Select Text Tool', category: 'Shortcuts: Tools', kind: 'tool', defaultAccelerator: 'T', context: 'No modifiers; not while typing with the Text tool.' },
   { id: 'tool.selectPanZoom', label: 'Select Pan/Zoom Tool', category: 'Shortcuts: Tools', kind: 'tool', defaultAccelerator: 'Z', context: 'No modifiers; not while typing with the Text tool.' },
   { id: 'tool.toggleGuideLayer', label: 'Toggle Guide Layer Visibility', category: 'Shortcuts: Tools', kind: 'tool', defaultAccelerator: 'G', context: 'No modifiers; not while typing with the Text tool.' },
+  { id: 'tool.toggleMirrorDraw', label: 'Toggle Mirror Draw', category: 'Shortcuts: Tools', kind: 'tool', defaultAccelerator: 'K', context: 'No modifiers; not while typing with the Text tool. Toggles between off and the last-used Mirror Draw split mode.' },
 
   // Color
   { id: 'tool.colorPrev', label: 'Previous Color', category: 'Shortcuts: Color', kind: 'tool', defaultAccelerator: 'Q', context: 'No modifiers; not while typing with the Text tool.' },
