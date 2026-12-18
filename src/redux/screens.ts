@@ -32,16 +32,19 @@ import {
   DEFAULT_FB_WIDTH,
   Framebuf,
   AppDispatch,
+  DeletedFrameSnapshot,
+  MAX_DELETED_FRAMES,
 } from './types'
 import { ActionsUnion, createAction, DispatchPropsFromActions } from './typeUtils'
 
 import { makeScreenName, makeDirArtName } from './utils'
 import { arrayMove } from '../external/react-sortable-hoc'
 import * as fp from '../utils/fp'
-import { promptProceedWithUnsavedChangesInFramebuf } from '../utils';
+import { promptProceedWithUnsavedChangesInFramebuf, promptProceedWithUnsavedChangesInFramebufs } from '../utils';
 import { getColorGroup } from '../utils/palette';
+import { frameNamingTokens } from '../utils/platformChecks';
 import { electron } from '../utils/electronImports';
-import { parseClipboardFramebufferPayload } from '../utils/clipboardFramebuffer';
+import { parseClipboardFramebufferPayload, parseClipboardFramebufferPayloadMulti } from '../utils/clipboardFramebuffer';
 
 /** Switch the global foreground-colour group (and PET's force-foreground
  *  flags) to match a newly created screen's charset/width, and clamp the
@@ -91,6 +94,18 @@ const SET_SCREEN_ORDER = 'SET_SCREEN_ORDER'
 const NEXT_SCREEN = 'NEXT_SCREEN'
 const ADD_DIRART = 'ADD_DIRART'
 const MOVE_SCREEN = 'MOVE_SCREEN'
+// Ctrl/Cmd+Click multi-selection of frame tabs (see FramebufferTabs.tsx).
+// `selectedFrames` holds framebuf ids in selection order -- TOGGLE adds/
+// removes one id, CLEAR empties the whole selection (e.g. on a plain click).
+const TOGGLE_FRAME_SELECTION = 'TOGGLE_FRAME_SELECTION'
+const CLEAR_FRAME_SELECTION = 'CLEAR_FRAME_SELECTION'
+// "Restore Deleted Frame" LIFO stack (see DeletedFrameSnapshot in
+// redux/types.ts). PUSH is dispatched by removeScreenNoPrompt right before
+// the atomic REMOVE_SCREEN_AND_FRAMEBUF action; POP is dispatched by
+// restoreLastDeletedFrame once it has read (and is about to reinsert) the
+// top-of-stack snapshot.
+const PUSH_DELETED_FRAME = 'PUSH_DELETED_FRAME'
+const POP_DELETED_FRAME = 'POP_DELETED_FRAME'
 
 interface AddScreenArgs {
   framebufId: number;
@@ -112,8 +127,50 @@ const actionCreators = {
   setCurrentScreenIndex: (index: number) => createAction(SET_CURRENT_SCREEN_INDEX, index),
   setScreenOrder: (screens: number[]) => createAction(SET_SCREEN_ORDER, screens),
   nextScreen: (dir: number) => createAction(NEXT_SCREEN, dir),
-  addDirArt: (framebufId: number, insertAfterIndex: number) => createAction(ADD_DIRART, { framebufId, insertAfterIndex } as AddScreenArgs)
+  addDirArt: (framebufId: number, insertAfterIndex: number) => createAction(ADD_DIRART, { framebufId, insertAfterIndex } as AddScreenArgs),
+  toggleFrameSelection: (framebufId: number) => createAction(TOGGLE_FRAME_SELECTION, framebufId),
+  clearFrameSelection: () => createAction(CLEAR_FRAME_SELECTION),
+  pushDeletedFrame: (snapshot: DeletedFrameSnapshot) => createAction(PUSH_DELETED_FRAME, snapshot),
+  popDeletedFrame: () => createAction(POP_DELETED_FRAME),
 };
+
+/** Core atomic removal, shared by `removeScreen` and `removeScreens`: no
+ *  unsaved-changes prompt (callers must confirm first). Snapshots the
+ *  target screen's framebuf content + UI state onto the "Restore Deleted
+ *  Frame" stack (see DeletedFrameSnapshot in redux/types.ts) before
+ *  dispatching the atomic remove action, so the deletion can be undone via
+ *  Frames \u2192 Restore Deleted Frame. */
+function removeScreenNoPrompt(index: number): ThunkAction<void, RootState, undefined, Action> {
+  return (dispatch, getState) => {
+    const state = getState();
+    const numScreens = getScreens(state).length;
+    if (numScreens <= 1) {
+      // Don't allow deletion of the last framebuffer
+      return;
+    }
+    if (index === -1) {
+      index = getCurrentScreenIndex(state);
+    }
+    const fbId = state.screens.list[index];
+    if (fbId === undefined) {
+      return;
+    }
+    const framebuf = selectors.getFramebufByIndex(state, fbId);
+    if (framebuf) {
+      dispatch(actionCreators.pushDeletedFrame({
+        screenIndex: index,
+        framebuf,
+        uiState: selectors.getFramebufUIState(state, fbId),
+      }));
+    }
+    // Single atomic action: removes the screen tab, its framebuffer, and
+    // remaps every other affected index. `current` is only adjusted when
+    // removing the active tab (or a tab before it) -- removing some
+    // other tab no longer forcibly switches the user away from what
+    // they're currently editing.
+    dispatch(actions.removeScreenAndFramebuf(index));
+  };
+}
 
 function removeScreen(index: number): ThunkAction<void, RootState, undefined, Action>  {
   return (dispatch, getState) => {
@@ -133,18 +190,196 @@ function removeScreen(index: number): ThunkAction<void, RootState, undefined, Ac
     }
     if (promptProceedWithUnsavedChangesInFramebuf(state, state.screens.list[index], {
       title: 'Remove',
-      detail: 'Removing the screen cannot be undone.'
+      detail: 'Removing the screen can be restored afterward via Frames \u2192 Restore Deleted Frame.'
     })) {
-      // Single atomic action: removes the screen tab, its framebuffer, and
-      // remaps every other affected index. `current` is only adjusted when
-      // removing the active tab (or a tab before it) -- removing some
-      // other tab no longer forcibly switches the user away from what
-      // they're currently editing.
-      dispatch(actions.removeScreenAndFramebuf(index));
+      dispatch(removeScreenNoPrompt(index));
     }
   }
 }
 
+
+/** Multi-selection variant of removeScreen: removes every screen whose
+ * framebuf id is in `framebufIds` (e.g. FramebufferTabs.tsx's Remove on a
+ * 2+ Ctrl/Cmd+Click selection). A single unsaved-changes confirmation
+ * covers the whole batch (rather than one dialog per screen) -- previously
+ * this looped `removeScreen` per id, which prompted once for every
+ * selected screen that had unsaved changes. Each id's *current*
+ * screen-list index is re-resolved right before removing it (via
+ * `list.indexOf`), so removals are processed highest-index-first -- this
+ * way no not-yet-removed id's index is ever invalidated by an earlier
+ * removal in the same batch. Clears the selection once done. */
+function removeScreens(framebufIds: number[]): ThunkAction<void, RootState, undefined, Action> {
+  return (dispatch, getState) => {
+    const state = getState();
+    if (!promptProceedWithUnsavedChangesInFramebufs(state, framebufIds, {
+      title: 'Remove',
+      detail: `Removing ${framebufIds.length} screens. Each can be restored afterward via Frames \u2192 Restore Deleted Frame (one at a time).`
+    })) {
+      dispatch(actionCreators.clearFrameSelection());
+      return;
+    }
+    // Re-resolve indices fresh every iteration -- do NOT precompute indices
+    // up front, since each removal shifts every subsequent id's index.
+    const remaining = [...framebufIds];
+    while (remaining.length > 0) {
+      const curState = getState();
+      const list = getScreens(curState);
+      // Pick whichever remaining id currently sits at the highest index so
+      // removing it never shifts any other remaining id's index.
+      let bestId: number | null = null;
+      let bestIdx = -1;
+      for (const id of remaining) {
+        const idx = list.indexOf(id);
+        if (idx > bestIdx) {
+          bestIdx = idx;
+          bestId = id;
+        }
+      }
+      if (bestId === null || bestIdx === -1) {
+        // Nothing left resolves to a real screen -- stop to avoid looping forever.
+        break;
+      }
+      remaining.splice(remaining.indexOf(bestId), 1);
+      // removeScreenNoPrompt itself bails out (no-op) once only one screen
+      // remains -- the unsaved-changes prompt was already handled above.
+      dispatch(removeScreenNoPrompt(bestIdx));
+    }
+    dispatch(actionCreators.clearFrameSelection());
+  };
+}
+
+/** Pops the most recently deleted frame (see DeletedFrameSnapshot in
+ *  redux/types.ts) and reinserts it at (approximately) its original
+ *  screen-list position. No-op when the stack is empty. Restoring a batch
+ *  of several deletions is done one call at a time (LIFO order), not as a
+ *  single "undo the whole batch" action -- see redux/types.ts's
+ *  DeletedFrameSnapshot doc comment for why this is a separate mechanism
+ *  from redux-undo's per-framebuf Ctrl+Z history. */
+function restoreLastDeletedFrame(): ThunkAction<void, RootState, undefined, Action> {
+  return (dispatch, getState) => {
+    const stack = getState().screens.deletedFrames;
+    if (stack.length === 0) {
+      return;
+    }
+    const snapshot = stack[stack.length - 1];
+    dispatch(actionCreators.popDeletedFrame());
+    const insertAfterIndex = snapshot.screenIndex - 1;
+    dispatch(actionCreators.addScreenAndFramebuf(insertAfterIndex));
+    dispatch((dispatch, getState) => {
+      const state = getState();
+      const newScreenIdx = getCurrentScreenIndex(state);
+      const newFramebufIdx = getScreens(state)[newScreenIdx];
+      dispatch(Framebuffer.actions.copyFramebuf({
+        ...snapshot.framebuf,
+      }, newFramebufIdx));
+      if (snapshot.uiState) {
+        dispatch(Toolbar.actions.setFramebufUIState(newFramebufIdx, snapshot.uiState));
+      }
+    });
+  };
+}
+
+/** Shared by the Frames → Remove menu command (src/index.ts) and any future
+ *  keyboard shortcut: removes the whole Ctrl/Cmd+Click multi-selection when
+ *  2+ frames are selected (matching the tab context menu's group Remove),
+ *  otherwise falls back to removing just the current screen -- previously
+ *  these call sites always removed only the current screen regardless of
+ *  an active multi-selection, which looked like "nothing happens" when the
+ *  user expected the whole selected group to be removed. */
+function removeCurrentOrSelectedScreens(): ThunkAction<void, RootState, undefined, Action> {
+  return (dispatch, getState) => {
+    const selected = getState().screens.selectedFrames;
+    if (selected.length >= 2) {
+      dispatch(removeScreens(selected));
+    } else {
+      dispatch(removeScreen(-1));
+    }
+  };
+}
+
+/** Duplicate counterpart to removeCurrentOrSelectedScreens -- see its doc
+ *  comment. Used by the Frames → Duplicate menu command. */
+function cloneCurrentOrSelectedScreens(): ThunkAction<void, RootState, undefined, Action> {
+  return (dispatch, getState) => {
+    const selected = getState().screens.selectedFrames;
+    if (selected.length >= 2) {
+      dispatch(cloneScreens(selected));
+    } else {
+      dispatch(cloneScreen(-1));
+    }
+  };
+}
+
+/** Naming-scheme templates offered by the "Rename All Frames..." dialog
+ *  (RenameFramesModal.tsx). Tokens are substituted by `resolveFrameName`
+ *  below: `{computer}`/`{frametype}` come from `frameNamingTokens` (see
+ *  utils/platformChecks.ts), `{dimensions}` is the frame's `WxH`, `{text}`
+ *  is user-supplied free text, and `{n}` is a zero-padded incrementing
+ *  counter. The first entry mirrors the original default naming scheme
+ *  (see `makeScreenName` in redux/utils.js). */
+export const RENAME_FRAME_TEMPLATES: { label: string; template: string }[] = [
+  { label: 'System Default (screen_001)', template: 'screen_{n}' },
+  { label: 'Computer + Dimensions + Index', template: '{computer}_{dimensions}_{n}' },
+  { label: 'Computer + Frame Type + Index', template: '{computer}_{frametype}_{n}' },
+  { label: 'Computer + Dimensions + Frame Type + Index', template: '{computer}_{dimensions}_{frametype}_{n}' },
+  { label: 'Dimensions + Index', template: '{dimensions}_{n}' },
+  { label: 'Custom Text + Index', template: '{text}_{n}' },
+  { label: 'Custom Text + Dimensions + Index', template: '{text}_{dimensions}_{n}' },
+];
+
+export interface RenameFrameTokens {
+  computer: string;
+  dimensions: string;
+  frameType: string;
+  customText: string;
+  n: number;
+  padWidth: number;
+}
+
+/** Pure template-substitution helper, exported for unit testing. */
+export function resolveFrameName(template: string, tokens: RenameFrameTokens): string {
+  const nStr = String(Math.max(0, Math.trunc(tokens.n))).padStart(Math.max(1, tokens.padWidth), '0');
+  return template
+    .replace(/\{computer\}/g, tokens.computer)
+    .replace(/\{dimensions\}/g, tokens.dimensions)
+    .replace(/\{frametype\}/g, tokens.frameType)
+    .replace(/\{text\}/g, tokens.customText)
+    .replace(/\{n\}/g, nStr);
+}
+
+/** Renames every framebuf in `framebufIds` (screen order) according to
+ *  `template`, resolving each frame's own `{computer}`/`{dimensions}`/
+ *  `{frametype}` tokens individually while sharing a single incrementing
+ *  `{n}` counter (starting at `opts.startIndex`) and `{text}` value across
+ *  the whole batch. Used by the "Rename All Frames..." dialog
+ *  (RenameFramesModal.tsx). */
+export function renameFrames(
+  framebufIds: number[],
+  template: string,
+  opts: { startIndex: number; padWidth: number; customText: string }
+): ThunkAction<void, RootState, undefined, Action> {
+  return (dispatch, getState) => {
+    let n = opts.startIndex;
+    for (const fbId of framebufIds) {
+      const framebuf = selectors.getFramebufByIndex(getState(), fbId);
+      if (!framebuf) {
+        n++;
+        continue;
+      }
+      const { computer, frameType } = frameNamingTokens(framebuf);
+      const name = resolveFrameName(template, {
+        computer,
+        frameType,
+        dimensions: `${framebuf.width}x${framebuf.height}`,
+        customText: opts.customText,
+        n,
+        padWidth: opts.padWidth,
+      });
+      dispatch(Framebuffer.actions.setName(name, fbId));
+      n++;
+    }
+  };
+}
 
 function moveScreen(dir: number): ThunkAction<void, RootState, undefined, Action>  {
   return (dispatch, getState) => {
@@ -248,6 +483,47 @@ function pasteFramebufferFromClipboard(sourceFramebufIndex: number): ThunkAction
   };
 }
 
+/** Multi-frame variant of pasteFramebufferFromClipboard, used by
+ *  FramebufferTabs.tsx's group Paste. Reads the same `petmate/framebuffer`
+ *  clipboard slot via parseClipboardFramebufferPayloadMulti (which accepts
+ *  both the legacy single-object shape and the new array shape written by
+ *  group Copy's `getJSONMulti` -- see utils/clipboardFramebuffer.ts), then
+ *  inserts every frame in clipboard order via addScreenPlusFramebuf. Each
+ *  call makes its new screen current and the *next* call's insertion point
+ *  is "right after current" -- so looping in order naturally chains the
+ *  pasted frames together, immediately after the originally-active screen,
+ *  in their original copy/selection order. */
+function pasteFramebuffersFromClipboard(sourceFramebufIndex: number): ThunkAction<void, RootState, undefined, Action> {
+  return (dispatch, getState) => {
+    if (!electron.clipboard.has('petmate/framebuffer')) {
+      return;
+    }
+    const raw = Buffer.from(
+      electron.clipboard.readBuffer('petmate/framebuffer')
+    ).toString();
+    const result = parseClipboardFramebufferPayloadMulti(raw);
+    if (!result.ok) {
+      console.error(result.reason);
+      alert(`Failed to paste: ${result.reason}`);
+      return;
+    }
+    const { framebufs, charsets } = result.data;
+    const existingFonts = getState().customFonts;
+    Object.entries(charsets).forEach(([id, cf]) => {
+      if (existingFonts[id] || !cf || !Array.isArray(cf.bits)) {
+        return;
+      }
+      const charOrder = Array.isArray(cf.charOrder)
+        ? cf.charOrder
+        : Array.from({ length: 256 }, (_, i) => i);
+      dispatch(customFontsRedux.actions.addCustomFont(id, cf.name ?? id, { bits: cf.bits, charOrder }));
+    });
+    for (const framebuf of framebufs) {
+      dispatch(addScreenPlusFramebuf(sourceFramebufIndex, framebuf));
+    }
+  };
+}
+
 function cloneScreen(index: number): ThunkAction<void, RootState, undefined, Action>  {
   return (dispatch, getState) => {
     const state = getState()
@@ -272,6 +548,22 @@ function cloneScreen(index: number): ThunkAction<void, RootState, undefined, Act
       dispatch(Toolbar.actions.setFramebufUIState(newFramebufIdx, selectors.getFramebufUIState(state, fbidx)));
     })
   }
+}
+
+/** Multi-selection variant of cloneScreen: clones every screen whose
+ *  framebuf id is in `framebufIds`, in that order. Each id's current index
+ *  is re-resolved (`list.indexOf`) right before cloning it -- cloneScreen
+ *  inserts its copy immediately after the source and only shifts indices
+ *  *after* that point, so resolving fresh each iteration keeps every
+ *  not-yet-cloned id's lookup correct even as earlier clones are inserted. */
+function cloneScreens(framebufIds: number[]): ThunkAction<void, RootState, undefined, Action> {
+  return (dispatch, getState) => {
+    for (const id of framebufIds) {
+      const idx = getScreens(getState()).indexOf(id);
+      if (idx === -1) continue;
+      dispatch(cloneScreen(idx));
+    }
+  };
 }
 
 function newScreen(): ThunkAction<void, RootState, undefined, Action> {
@@ -470,13 +762,21 @@ function newScreenX(screenType:string,dimensions:string, border:boolean): ThunkA
 export const actions = {
   ...actionCreators,
   removeScreen,
+  removeScreenNoPrompt,
+  removeScreens,
+  removeCurrentOrSelectedScreens,
+  restoreLastDeletedFrame,
   moveScreen,
   cloneScreen,
+  cloneScreens,
+  cloneCurrentOrSelectedScreens,
   newScreen,
   newDirArt,
   newScreenX,
   addScreenPlusFramebuf,
   pasteFramebufferFromClipboard,
+  pasteFramebuffersFromClipboard,
+  renameFrames,
 
 }
 
@@ -485,7 +785,7 @@ export const actions = {
 export type Actions = ActionsUnion<typeof actionCreators>;
 export type PropsFromDispatch = DispatchPropsFromActions<typeof actions>;
 
-export function reducer(state: Screens = {current: 0, list: []}, action: Actions): Screens {
+export function reducer(state: Screens = {current: 0, list: [], selectedFrames: [], deletedFrames: []}, action: Actions): Screens {
   switch (action.type) {
     case ADD_SCREEN:
       const insertAfter = action.data.insertAfterIndex
@@ -498,6 +798,28 @@ export function reducer(state: Screens = {current: 0, list: []}, action: Actions
         ...state,
         list: fp.arrayRemoveAt(state.list, action.data)
       }
+    case TOGGLE_FRAME_SELECTION: {
+      const framebufId = action.data as number;
+      const idx = state.selectedFrames.indexOf(framebufId);
+      return {
+        ...state,
+        selectedFrames: idx === -1
+          ? [...state.selectedFrames, framebufId]
+          : fp.arrayRemoveAt(state.selectedFrames, idx),
+      }
+    }
+    case CLEAR_FRAME_SELECTION:
+      return state.selectedFrames.length === 0 ? state : { ...state, selectedFrames: [] }
+    case PUSH_DELETED_FRAME: {
+      const snapshot = action.data as DeletedFrameSnapshot;
+      const next = [...state.deletedFrames, snapshot];
+      return {
+        ...state,
+        deletedFrames: next.length > MAX_DELETED_FRAMES ? next.slice(next.length - MAX_DELETED_FRAMES) : next,
+      }
+    }
+    case POP_DELETED_FRAME:
+      return state.deletedFrames.length === 0 ? state : { ...state, deletedFrames: state.deletedFrames.slice(0, -1) }
     case SET_CURRENT_SCREEN_INDEX:
       return {
         ...state,

@@ -47,6 +47,18 @@
   outline-color: var(--tab-active-outline-color, rgba(255,255,255,0.7));
 }
 
+/* Ctrl/Cmd+Click selection: dashed outline, shown starting with the very
+   first tab selected (not just once 2+ are selected) so the user gets
+   immediate feedback on each click -- visually distinct from the single
+   actively-edited tab's solid outline above. A tab can show both at once
+   (it's both the active tab AND Ctrl/Cmd+Click-selected) -- outline-style
+   set last here wins. */
+.tab.multiSelected {
+  outline-style: dashed;
+  outline-width: 3px;
+  outline-color: var(--tab-active-outline-color, rgba(255,255,255,0.7));
+}
+
 .tab.newScreen {
   /* margin-top/bottom + padding is for vertically centering the
      plus sign. */

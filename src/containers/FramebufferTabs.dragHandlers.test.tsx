@@ -53,6 +53,7 @@ function makeInstance(screens: number[]): FramebufferTabs_ {
   const props: any = {
     screens,
     activeScreen: 0,
+    selectedFrames: [],
     colorPalette: [],
     vic20colorPalette: [],
     petcolorPalette: [],
@@ -62,8 +63,12 @@ function makeInstance(screens: number[]): FramebufferTabs_ {
     getFramebufByIndex: (_id: number) => makeFramebuf(),
     getFont: (fb: any) => ({ charset: fb.charset, font: { bits: [], charOrder: [] } }),
     setFramebufName: jest.fn(),
-    Screens: {} as any,
-    Toolbar: { setCtrlKey: jest.fn() } as any,
+    Screens: {
+      toggleFrameSelection: jest.fn(),
+      clearFrameSelection: jest.fn(),
+      setScreenOrder: jest.fn(),
+    } as any,
+    Toolbar: { setCtrlKey: jest.fn(), setCurrentScreenIndexWithColor: jest.fn() } as any,
   };
   return new FramebufferTabs_(props);
 }

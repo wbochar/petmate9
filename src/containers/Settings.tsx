@@ -298,6 +298,8 @@ interface SettingsStateProps {
   integerScale: boolean;
   ultimateAddress: string;
   showColorNumbers: boolean;
+  showFrameDimensions: boolean;
+  showFrameNumbers: boolean;
   charPanelBgMode: 'document' | 'global';
   themeMode: ThemeMode;
   shiftDrawingMode: ShiftDrawingMode;
@@ -485,6 +487,14 @@ function SettingsInner(props: SettingsStateProps & SettingsDispatchProps) {
 
   const handleShowColorNumbers = (e: any) => {
     props.Settings.setShowColorNumbers({ branch: 'editing', show: e.target.checked });
+  };
+
+  const handleShowFrameDimensions = (e: any) => {
+    props.Settings.setShowFrameDimensions({ branch: 'editing', show: e.target.checked });
+  };
+
+  const handleShowFrameNumbers = (e: any) => {
+    props.Settings.setShowFrameNumbers({ branch: 'editing', show: e.target.checked });
   };
 
   const handleCharPanelBgMode = (e: any) => {
@@ -713,6 +723,26 @@ function SettingsInner(props: SettingsStateProps & SettingsDispatchProps) {
                   <span className={common.checkMark}></span>
                 </label>
 
+                <div className={common.colLabel}>Frame Tabs</div>
+                <label className={common.check}>
+                  Show frame dimensions on frame tabs
+                  <input
+                    type="checkbox"
+                    checked={props.showFrameDimensions}
+                    onChange={handleShowFrameDimensions}
+                  />
+                  <span className={common.checkMark}></span>
+                </label>
+                <label className={common.check}>
+                  Show frame number on frame tabs
+                  <input
+                    type="checkbox"
+                    checked={props.showFrameNumbers}
+                    onChange={handleShowFrameNumbers}
+                  />
+                  <span className={common.checkMark}></span>
+                </label>
+
                 <div className={common.colLabel}>Characters Panel</div>
                 <div className={common.inlineField}>
                   <span className={common.fieldLabel} style={{ minWidth: '100px' }}>Background</span>
@@ -842,6 +872,8 @@ function SettingsInner(props: SettingsStateProps & SettingsDispatchProps) {
                     if (!confirm('Reset all UI settings and tool presets to defaults?')) return;
                     const defaults = getRestorePresetDefaults();
                     props.Settings.setShowColorNumbers({ branch: 'editing', show: settings.defaultSettings.showColorNumbers });
+                    props.Settings.setShowFrameDimensions({ branch: 'editing', show: settings.defaultSettings.showFrameDimensions });
+                    props.Settings.setShowFrameNumbers({ branch: 'editing', show: settings.defaultSettings.showFrameNumbers });
                     props.Settings.setCharPanelBgMode({ branch: 'editing', mode: settings.defaultSettings.charPanelBgMode });
                     props.Settings.setShiftDrawingMode({ branch: 'editing', mode: settings.defaultSettings.shiftDrawingMode });
                     props.Settings.setDefaultZoomLevel({ branch: 'editing', value: settings.defaultSettings.defaultZoomLevel });
@@ -865,7 +897,7 @@ function SettingsInner(props: SettingsStateProps & SettingsDispatchProps) {
                     // still-pending edits made elsewhere in this dialog
                     // (breaking Cancel for them).
                     props.Settings.persistEditingKeys([
-                      'showColorNumbers', 'charPanelBgMode', 'shiftDrawingMode',
+                      'showColorNumbers', 'showFrameDimensions', 'showFrameNumbers', 'charPanelBgMode', 'shiftDrawingMode',
                       'defaultZoomLevel', 'defaultBorderOn', 'vdcBlinkIntervalMs',
                       'customFadeSourcesByGroup', 'fadeSourceTogglesByGroup',
                     ]);
@@ -1223,6 +1255,8 @@ export default connect(
       integerScale: getSettingsEditing(state).integerScale,
       ultimateAddress: getSettingsEditing(state).ultimateAddress,
       showColorNumbers: getSettingsEditing(state).showColorNumbers,
+      showFrameDimensions: getSettingsEditing(state).showFrameDimensions,
+      showFrameNumbers: getSettingsEditing(state).showFrameNumbers,
       charPanelBgMode: getSettingsEditing(state).charPanelBgMode,
       themeMode: getSettingsEditing(state).themeMode,
       shiftDrawingMode: getSettingsEditing(state).shiftDrawingMode,

@@ -260,6 +260,30 @@ describe('keyDown: clipboard shortcuts (default keymap)', () => {
     const copyPngDispatch = fire('c', { ctrlKey: true, shiftKey: true }, makeState());
     expect(copyPngDispatch).toHaveBeenCalled();
   });
+
+  // Regression: tool.pasteFrameOrText/tool.copyFrame/tool.copyFrameAsPng
+  // used to be Ctrl-only (never Cmd), so on mac the natural Cmd+C/Cmd+V
+  // keyboard shortcuts did nothing at all for frames outside of the
+  // Electron-level "Copy Frame"/"Paste Frame" menu accelerators -- and
+  // since "Paste Frame"'s own menu accelerator is Shift+Cmd+V (not plain
+  // Cmd+V, to avoid hijacking normal text pasting app-wide), plain Cmd+V
+  // never pasted a frame at all. These are now CmdOrCtrl so Cmd works too.
+  it('Cmd+V pastes a frame outside text input (mac CmdOrCtrl support)', () => {
+    const dispatch = fire('v', { metaKey: true }, makeState());
+    expect(dispatch).toHaveBeenCalled();
+  });
+
+  it('Cmd+C copies the frame; Cmd+Shift+C copies as PNG (mac CmdOrCtrl support)', () => {
+    const copyDispatch = fire('c', { metaKey: true }, makeState());
+    expect(copyDispatch).toHaveBeenCalled();
+    const copyPngDispatch = fire('c', { metaKey: true, shiftKey: true }, makeState());
+    expect(copyPngDispatch).toHaveBeenCalled();
+  });
+
+  it('neither Ctrl+V nor Cmd+V fires when BOTH Ctrl and Cmd are held at once (CmdOrCtrl requires exactly one)', () => {
+    const dispatch = fire('v', { ctrlKey: true, metaKey: true }, makeState());
+    expect(dispatch).not.toHaveBeenCalled();
+  });
 });
 
 describe('keyDown: character picker / mirror / invert / rotate (default keymap, Draw tool)', () => {

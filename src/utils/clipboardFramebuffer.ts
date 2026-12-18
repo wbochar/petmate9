@@ -70,3 +70,53 @@ export function parseClipboardFramebufferPayload(raw: string): ParseClipboardFra
   // `ParsedClipboardFramebuffer.framebuf` above).
   return { ok: true, data: { framebuf: framebuf as Framebuf, charsets } };
 }
+
+export interface ParsedClipboardFramebuffers {
+  /** One or more copied frames, in copy/selection order. */
+  framebufs: Framebuf[];
+  charsets: ClipboardCharsets;
+}
+
+export type ParseClipboardFramebuffersResult =
+  | { ok: true; data: ParsedClipboardFramebuffers }
+  | { ok: false; reason: string };
+
+/**
+ * Multi-frame-aware variant of parseClipboardFramebufferPayload, used by the
+ * frame-tab multi-selection's group Copy/Paste (FramebufferTabs.tsx) via
+ * `getJSONMulti` (utils/exporters/json.ts). Accepts BOTH wire shapes under
+ * `framebufs`:
+ *  - an array (the new multi-frame shape written by getJSONMulti), or
+ *  - a single object (the legacy shape still written by single-frame getJSON
+ *    and read by parseClipboardFramebufferPayload above) -- wrapped as a
+ *    1-element array, so pasting an old single-frame copy through this
+ *    multi-aware path behaves identically to parseClipboardFramebufferPayload.
+ * Every element is validated individually via validateFramebufShape; the
+ * whole payload is rejected if any one element is malformed.
+ */
+export function parseClipboardFramebufferPayloadMulti(raw: string): ParseClipboardFramebuffersResult {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (e) {
+    return { ok: false, reason: 'Clipboard contents are not valid Petmate frame data.' };
+  }
+  const parsedObj = (parsed && typeof parsed === 'object') ? parsed as Record<string, unknown> : {};
+  const rawFramebufs = parsedObj.framebufs;
+  const candidates: unknown[] = Array.isArray(rawFramebufs) ? rawFramebufs : [rawFramebufs];
+  if (candidates.length === 0) {
+    return { ok: false, reason: 'Pasted clipboard data contains no frames.' };
+  }
+  const framebufs: Framebuf[] = [];
+  for (let i = 0; i < candidates.length; i++) {
+    const shape = validateFramebufShape(candidates[i], `Pasted clipboard data (frame ${i + 1})`);
+    if (!shape.valid) {
+      return { ok: false, reason: shape.reason! };
+    }
+    framebufs.push(candidates[i] as Framebuf);
+  }
+  const rawCharsets = parsedObj.charsets;
+  const charsets: ClipboardCharsets =
+    rawCharsets && typeof rawCharsets === 'object' ? rawCharsets as ClipboardCharsets : {};
+  return { ok: true, data: { framebufs, charsets } };
+}

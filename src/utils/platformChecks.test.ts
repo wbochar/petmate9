@@ -1,5 +1,6 @@
 import {
   canToggleColumnMode,
+  frameNamingTokens,
   getPixelStretchX,
   getScreenColorMemoryLayout,
   isUltimatePushFrame,
@@ -8,6 +9,26 @@ import {
   selectUltimateSendComputer,
   selectUltimateSendComputerForFrame,
 } from './platformChecks';
+
+describe('frameNamingTokens', () => {
+  it('resolves known charsets to {computer, frameType} tokens', () => {
+    expect(frameNamingTokens({ charset: 'upper', width: 40, height: 25 })).toEqual({ computer: 'C64', frameType: 'Upper' });
+    expect(frameNamingTokens({ charset: 'lower', width: 40, height: 25 })).toEqual({ computer: 'C64', frameType: 'Lower' });
+    expect(frameNamingTokens({ charset: 'dirart', width: 16, height: 10 })).toEqual({ computer: 'C64', frameType: 'DirArt' });
+    expect(frameNamingTokens({ charset: 'c128vdc', width: 80, height: 25 })).toEqual({ computer: 'C128VDC', frameType: 'VDC' });
+    expect(frameNamingTokens({ charset: 'vic20Upper', width: 22, height: 23 })).toEqual({ computer: 'VIC20', frameType: 'Upper' });
+    expect(frameNamingTokens({ charset: 'petGfx', width: 40, height: 25 })).toEqual({ computer: 'PET', frameType: 'Graphics' });
+    expect(frameNamingTokens({ charset: 'petBiz', width: 40, height: 25 })).toEqual({ computer: 'PET', frameType: 'Business' });
+  });
+
+  it('falls back gracefully for null/unknown charsets', () => {
+    expect(frameNamingTokens(null)).toEqual({ computer: 'Unknown', frameType: 'Unknown' });
+    expect(frameNamingTokens({ charset: 'someCustomFont', width: 40, height: 25 })).toEqual({
+      computer: 'someCustomFont',
+      frameType: 'someCustomFont',
+    });
+  });
+});
 
 describe('selectUltimateSendComputer', () => {
   it('returns c128vdc when Ultimate mode is c128vdc', () => {

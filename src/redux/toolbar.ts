@@ -22,7 +22,7 @@ import * as brush from './brush'
 import { ActionsUnion, createAction, updateField, DispatchPropsFromActions } from './typeUtils'
 import { FileFormat } from './typesExport';
 import * as matrix from '../utils/matrix';
-import { getJSON, getPNG } from "../utils/exporters";
+import { getJSON, getJSONMulti, getPNG } from "../utils/exporters";
 
 import {
   FramebufWithFont
@@ -126,6 +126,7 @@ export function isModalOpen(state: RootStateT): boolean {
     state.toolbar.showImportSeqAdv.show ||
     state.toolbar.showSettings ||
     state.toolbar.showResizeSettings ||
+    state.toolbar.showRenameFrames ||
     state.toolbar.showCustomFonts ||
     state.toolbar.presetDialog.show
   );
@@ -234,6 +235,7 @@ import { texturePresetActionCreators, texturePresetReducer } from './toolbarSlic
 import { fadeActionCreators, fadeReducer } from './toolbarSlices/fadeSlice'
 import { colorPaletteActionCreators, colorPaletteReducer } from './toolbarSlices/colorPaletteSlice'
 import { keybindingsUiStateActionCreators, keybindingsUiStateReducer } from './toolbarSlices/keybindingsUiStateSlice'
+import { transportActionCreators, transportReducer, DEFAULT_TRANSPORT_FPS } from './toolbarSlices/transportSlice'
 // Plain re-assignment (not a bare `export { defaultLinePresets }` re-export
 // declaration) so this compiles to a straightforward, eagerly-evaluated
 // `exports.defaultLinePresets = ...` at this exact textual position --
@@ -612,6 +614,7 @@ const actionCreators = {
   setWorkspaceFilename: (fname: string | null) => createAction('Toolbar/SET_WORKSPACE_FILENAME', fname),
   setShowSettings: (flag: boolean) => createAction('Toolbar/SET_SHOW_SETTINGS', flag),
   setShowResizeSettings: (flag: boolean) => createAction('Toolbar/SET_SHOW_RESIZESETTINGS', flag),
+  setShowRenameFrames: (flag: boolean) => createAction('Toolbar/SET_SHOW_RENAME_FRAMES', flag),
   setShowProgressModal: (flag: boolean) => createAction('Toolbar/SET_SHOW_PROGRESSMODAL', flag),
   setProgressTitle: (progressTitle: string) => createAction('Toolbar/SET_PROGRESSTITLE', progressTitle),
   setProgressValue: (progressValue: number) => createAction('Toolbar/SET_PROGRESSVALUE', progressValue),
@@ -656,6 +659,8 @@ const actionCreators = {
   setVdcPaintFlags: (flags: number) => createAction('Toolbar/SET_VDC_PAINT_FLAGS', flags & 0xf0),
   /** Set the TED/C16 paint blink toggle. */
   setC16PaintBlink: (flag: boolean) => createAction('Toolbar/SET_C16_PAINT_BLINK', flag),
+  // ---- Transport Control (Play/Stop/Loop): see toolbarSlices/transportSlice.ts ----
+  ...transportActionCreators,
 };
 
 export type Actions = ActionsUnion<typeof actionCreators>;
@@ -713,6 +718,7 @@ export class Toolbar {
           showSettings,
           showCustomFonts,
           showResizeSettings,
+          showRenameFrames,
           showExport,
           showImport,
           presetDialog,
@@ -750,6 +756,9 @@ export class Toolbar {
             if (showResizeSettings) {
 
               dispatch(Toolbar.actions.setShowResizeSettings(false));
+            }
+            if (showRenameFrames) {
+              dispatch(Toolbar.actions.setShowRenameFrames(false));
             }
             if (showCustomFonts) {
               dispatch(Toolbar.actions.setShowCustomFonts(false));
@@ -902,6 +911,24 @@ export class Toolbar {
           return
         }
 
+        // Transport Control bar shortcuts (Animation Tools) -- only active
+        // while the bar is open/visible, consistent with the registry's
+        // documented context note for these action ids.
+        if (state.toolbar.transportOpen) {
+          if (matches('tool.transportPlayStop')) {
+            dispatch(Toolbar.actions.setTransportPlaying(!state.toolbar.transportPlaying))
+            return
+          } else if (matches('tool.transportStepBack')) {
+            dispatch(Toolbar.actions.setTransportPlaying(false))
+            dispatch(Toolbar.actions.nextScreenWithColor(-1))
+            return
+          } else if (matches('tool.transportStepForward')) {
+            dispatch(Toolbar.actions.setTransportPlaying(false))
+            dispatch(Toolbar.actions.nextScreenWithColor(+1))
+            return
+          }
+        }
+
         if (matches('tool.selectAll')) {
           dispatch(Toolbar.actions.selectAll());
           dispatch(Toolbar.actions.setSelectedTool(Tool.Brush))
@@ -924,7 +951,7 @@ export class Toolbar {
           dispatch(Toolbar.actions.copyCurrentFrameAsPNG())
         }
         else if (matches('tool.copyFrame')) {
-          dispatch(Toolbar.actions.copyCurrentFrame())
+          dispatch(Toolbar.actions.copyCurrentOrSelectedFrames())
         }
 
         if (selectedTool === Tool.Brush) {
@@ -1629,6 +1656,50 @@ export class Toolbar {
       }
     },
 
+    /** Absolute-index counterpart to nextScreenWithColor above -- switches
+     *  to screen-list index `idx` directly, running the same foreground-
+     *  colour-group sync first when the target screen's charset group
+     *  differs. Shared by FramebufferTabs.tsx's tab-click handler and the
+     *  Transport Control bar's playback engine (TransportControlBar.tsx),
+     *  so clicking a tab and playing through frames behave identically. */
+    setCurrentScreenIndexWithColor: (idx: number): RootStateThunk => {
+      return (dispatch, getState) => {
+        const state = getState();
+        const screensList = screensSelectors.getScreens(state);
+        const currentIdx = screensSelectors.getCurrentScreenIndex(state);
+        if (idx >= 0 && idx < screensList.length && idx !== currentIdx) {
+          const curFb = selectors.getFramebufByIndex(state, screensList[currentIdx]);
+          const nextFb = selectors.getFramebufByIndex(state, screensList[idx]);
+          if (curFb && nextFb) {
+            const curGroup = getColorGroup(curFb.charset, curFb.width);
+            const nextGroup = getColorGroup(nextFb.charset, nextFb.width);
+            if (curGroup !== nextGroup) {
+              dispatch(actionCreators.switchForegroundGroup(curGroup, nextGroup));
+              if (nextGroup === 'pet') {
+                dispatch(actionCreators.setBoxForceForeground(true));
+                dispatch(actionCreators.setTextureForceForeground(true));
+              }
+            }
+          }
+        }
+        dispatch(Screens.actions.setCurrentScreenIndex(idx));
+      }
+    },
+
+    /** Toggle the Transport Control bar's visibility. Shared by the View
+     *  menu's "Toggle Transport Controls" command (src/index.ts's 'menu'
+     *  IPC switch) and the tool.transportPlayStop-adjacent keybinding. */
+    toggleTransportOpen: (): RootStateThunk => {
+      return (dispatch, getState) => {
+        const { transportOpen, transportPlaying } = getState().toolbar;
+        if (transportOpen && transportPlaying) {
+          // Closing the bar implicitly stops playback.
+          dispatch(Toolbar.actions.setTransportPlaying(false));
+        }
+        dispatch(Toolbar.actions.setTransportOpen(!transportOpen));
+      }
+    },
+
     setCurrentColor: (color: number): RootStateThunk => {
       return (dispatch, _getState) => {
         dispatch(Toolbar.actions.setTextColor(color))
@@ -1854,6 +1925,38 @@ export class Toolbar {
 
     },
 
+    /** Copies the whole Ctrl/Cmd+Click multi-selection (2+ frames, in
+     *  selection order) as a single multi-frame clipboard payload when one
+     *  is active, otherwise falls back to copying just the current frame
+     *  (copyCurrentFrame's existing behavior). Used by the keyboard Copy
+     *  shortcut and the Edit/Frames menu's Copy command -- previously both
+     *  always called copyCurrentFrame() unconditionally, silently ignoring
+     *  an active multi-selection (copying only whichever single frame
+     *  happened to be "active", not the selected group). Mirrors
+     *  FramebufferTabs.tsx's handleCopyTab group-copy logic. */
+    copyCurrentOrSelectedFrames: (): RootStateThunk => {
+      return (dispatch, getState) => {
+        const state = getState();
+        const selected = state.screens.selectedFrames;
+        if (selected.length < 2) {
+          dispatch(Toolbar.actions.copyCurrentFrame());
+          return;
+        }
+        const framebufs: FramebufWithFont[] = [];
+        for (const id of selected) {
+          const fb = selectors.getFramebufByIndex(state, id);
+          if (fb === null) continue;
+          const { font } = selectors.getFramebufFont(state, fb);
+          framebufs.push({ ...fb, font });
+        }
+        const jsonData = getJSONMulti(framebufs, state.customFonts);
+        electron.clipboard.writeBuffer(
+          "petmate/framebuffer",
+          Buffer.from(jsonData, "utf-8")
+        );
+      };
+    },
+
     copyCurrentFrameAsPNG: (): RootStateThunk => {
       return (_dispatch, getState) => {
         const state = getState()
@@ -1892,10 +1995,15 @@ export class Toolbar {
         const state = getState()
         const currentFrameIndex = screensSelectors.getCurrentScreenFramebufIndex(state)
         if (currentFrameIndex === null) return;
-        // Shared with the tab context menu's Paste (FramebufferTabs.tsx) --
-        // see pasteFramebufferFromClipboard in redux/screens.ts for the
+        // Always use the multi-frame-aware thunk -- it transparently accepts
+        // both a legacy single-object clipboard payload AND the array shape
+        // written by group Copy, so there's no reason for the keyboard/menu
+        // Paste shortcut to use the singular-only parser (which previously
+        // silently rejected a multi-frame clipboard payload, making the
+        // shortcut appear to do nothing after copying multiple frames). See
+        // pasteFramebuffersFromClipboard in redux/screens.ts for the
         // clipboard parsing/validation/custom-font-restore logic.
-        dispatch(Screens.actions.pasteFramebufferFromClipboard(currentFrameIndex));
+        dispatch(Screens.actions.pasteFramebuffersFromClipboard(currentFrameIndex));
       }
     },
 
@@ -2114,6 +2222,7 @@ export class Toolbar {
     textVdcAltCharset: false,
     showSettings: false,
     showResizeSettings: false,
+    showRenameFrames: false,
     resizeWidth: 40,
     resizeHeight: 25,
     resizeCrop: true,
@@ -2181,6 +2290,14 @@ export class Toolbar {
     activeColorGroup: 'c64',
     vdcPaintFlags: 0,
     c16PaintBlink: false,
+    transportOpen: false,
+    transportPlaying: false,
+    transportMode: 'loop' as import('./types').TransportPlaybackMode,
+    transportReverse: false,
+    transportFps: DEFAULT_TRANSPORT_FPS,
+    transportRangeMode: 'all' as import('./types').TransportRangeMode,
+    transportRangeStart: 0,
+    transportRangeEnd: 0,
   }, action: Actions) {
     // Domain slices composed in as a reducer pipeline (Group L / L1-L7):
     // each handles only its own action types and returns `state` unchanged
@@ -2193,6 +2310,7 @@ export class Toolbar {
     state = fadeReducer(state, action);
     state = colorPaletteReducer(state, action);
     state = keybindingsUiStateReducer(state, action);
+    state = transportReducer(state, action);
     switch (action.type) {
       case RESET_BRUSH:
         return {
@@ -2323,6 +2441,8 @@ export class Toolbar {
         return updateField(state, 'progressValue', action.data);
       case 'Toolbar/SET_SHOW_RESIZESETTINGS':
         return updateField(state, 'showResizeSettings', action.data);
+      case 'Toolbar/SET_SHOW_RENAME_FRAMES':
+        return updateField(state, 'showRenameFrames', action.data);
 
 
       case 'Toolbar/SET_RESIZEWIDTH':

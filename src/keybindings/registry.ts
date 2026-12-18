@@ -133,6 +133,8 @@ const MENU_ACTIONS: KeybindingAction[] = [
   { id: 'menu.frames.moveRight', label: 'Move Frame Right in Stack', category: 'Frames', kind: 'menu', defaultAccelerator: byPlatform('Command+Right', 'Ctrl+Right') },
   { id: 'menu.frames.duplicate', label: 'Duplicate Frame', category: 'Frames', kind: 'menu', defaultAccelerator: 'Insert' },
   { id: 'menu.frames.remove', label: 'Remove Frame', category: 'Frames', kind: 'menu', defaultAccelerator: 'Delete' },
+  { id: 'menu.frames.restoreDeleted', label: 'Restore Deleted Frame', category: 'Frames', kind: 'menu', defaultAccelerator: byPlatform('Command+Shift+R', 'Ctrl+Shift+R') },
+  { id: 'menu.frames.renameAll', label: 'Rename All Frames...', category: 'Frames', kind: 'menu', defaultAccelerator: '', note: 'No default accelerator out of the box; assign one via the Keybinds settings tab if desired.' },
 
   // View
   { id: 'menu.view.zoomIn', label: 'Zoom In', category: 'View', kind: 'menu', defaultAccelerator: byPlatform('Command+=', 'Ctrl+=') },
@@ -140,6 +142,7 @@ const MENU_ACTIONS: KeybindingAction[] = [
   { id: 'menu.view.zoom2x', label: 'Zoom x2 (Default)', category: 'View', kind: 'menu', defaultAccelerator: byPlatform('Command+9', 'Ctrl+9') },
   { id: 'menu.view.zoom1x', label: 'Zoom x1', category: 'View', kind: 'menu', defaultAccelerator: byPlatform('Command+0', 'Ctrl+0') },
   { id: 'menu.view.toggleTheme', label: 'Toggle Theme', category: 'View', kind: 'menu', defaultAccelerator: 'CmdOrCtrl+Shift+D' },
+  { id: 'menu.view.toggleTransportControls', label: 'Toggle Transport Controls', category: 'View', kind: 'menu', defaultAccelerator: 'CmdOrCtrl+Shift+P' },
 
   // Tools
   { id: 'menu.tools.toggleFullScreen', label: 'Toggle Full Screen', category: 'Tools', kind: 'menu', defaultAccelerator: byPlatform('Ctrl+Command+F', 'F11') },
@@ -208,16 +211,25 @@ const TOOL_ACTIONS: KeybindingAction[] = [
   { id: 'tool.colorSlot15', label: 'Color Slot 16', category: 'Shortcuts: Color', kind: 'tool', defaultAccelerator: 'Ctrl+8' },
 
   // Clipboard & selection
-  // NOTE: these raw toolbar shortcuts check only the physical Ctrl key
-  // (`state.toolbar.ctrlKey`), never Meta/Cmd — unlike the Electron menu's
-  // equivalents (menu.selection.selectAll etc.), which use Cmd on mac. The
-  // two paths are independent: on mac, Cmd+C/Cmd+V/Cmd+A are handled only by
-  // the native menu; physical Ctrl+C/Ctrl+V/Ctrl+A additionally trigger
-  // these raw shortcuts on every platform, including mac.
+  // NOTE: tool.selectAll checks only the physical Ctrl key (never Meta/Cmd)
+  // -- unlike the Electron menu's equivalent (menu.selection.selectAll),
+  // which uses Cmd on mac. tool.pasteFrameOrText/tool.copyFrame/
+  // tool.copyFrameAsPng use `CmdOrCtrl` instead: on mac, the "Paste Frame"/
+  // "Copy Frame" *menu* accelerators are Shift+Cmd+V and plain Cmd+C
+  // respectively (see menu.edit.pasteFrame/menu.edit.copyFrame) -- notably,
+  // Paste Frame's menu accelerator requires Shift (to avoid hijacking plain
+  // Cmd+V's normal "paste text" behavior everywhere else in the app), which
+  // left plain Cmd+V doing nothing at all for frames on mac. Using
+  // `CmdOrCtrl` here means the raw shortcut now picks that up directly, in
+  // addition to physical Ctrl+V/Ctrl+C on every platform (including mac).
+  // This is safe even while a text field has focus: every text input in
+  // this app sets `shortcutsActive` to false while focused (see
+  // Toolbar.actions.setShortcutsActive's call sites), which makes keyDown
+  // return before ever reaching these checks.
   { id: 'tool.selectAll', label: 'Select All (+ switch to Brush)', category: 'Shortcuts: Clipboard', kind: 'tool', defaultAccelerator: 'Ctrl+A', note: 'Ctrl-only (not Cmd); overlaps with menu.selection.selectAll\u2019s Cmd/Ctrl+A today.' },
-  { id: 'tool.pasteFrameOrText', label: 'Paste Frame (or Text, if Text tool is active)', category: 'Shortcuts: Clipboard', kind: 'tool', defaultAccelerator: 'Ctrl+V', note: 'Ctrl-only (not Cmd).' },
-  { id: 'tool.copyFrame', label: 'Copy Frame', category: 'Shortcuts: Clipboard', kind: 'tool', defaultAccelerator: 'Ctrl+C', note: 'Ctrl-only (not Cmd).' },
-  { id: 'tool.copyFrameAsPng', label: 'Copy Frame as PNG', category: 'Shortcuts: Clipboard', kind: 'tool', defaultAccelerator: 'Ctrl+Shift+C', note: 'Ctrl-only (not Cmd).' },
+  { id: 'tool.pasteFrameOrText', label: 'Paste Frame (or Text, if Text tool is active)', category: 'Shortcuts: Clipboard', kind: 'tool', defaultAccelerator: 'CmdOrCtrl+V', note: 'CmdOrCtrl so plain Cmd+V pastes frames on mac too -- menu.edit.pasteFrame\u2019s own accelerator is Shift+Cmd+V, so there\u2019s no conflict.' },
+  { id: 'tool.copyFrame', label: 'Copy Frame', category: 'Shortcuts: Clipboard', kind: 'tool', defaultAccelerator: 'CmdOrCtrl+C', note: 'CmdOrCtrl; on mac this also matches menu.edit.copyFrame\u2019s own Cmd+C accelerator, so Cmd+C copies the frame via both paths redundantly (harmless -- same clipboard write twice).' },
+  { id: 'tool.copyFrameAsPng', label: 'Copy Frame as PNG', category: 'Shortcuts: Clipboard', kind: 'tool', defaultAccelerator: 'CmdOrCtrl+Shift+C', note: 'CmdOrCtrl, matching tool.copyFrame/tool.pasteFrameOrText.' },
 
   // Canvas / frame navigation
   { id: 'tool.prevScreen', label: 'Previous Screen', category: 'Shortcuts: Navigation', kind: 'tool', defaultAccelerator: 'Left', context: 'No modifiers; not while typing with the Text tool.' },
@@ -232,6 +244,13 @@ const TOOL_ACTIONS: KeybindingAction[] = [
   { id: 'tool.mirrorHorizontal', label: 'Mirror Horizontally', category: 'Shortcuts: Navigation', kind: 'tool', defaultAccelerator: 'H', context: 'Brush tool mirrors the brush; Draw/CharDraw/RvsPen mirror the selected character.', note: 'Bare "H" — already overlaps with menu.selection.flipHorizontal today.' },
   { id: 'tool.invertChar', label: 'Invert Selected Character', category: 'Shortcuts: Navigation', kind: 'tool', defaultAccelerator: 'F', context: 'No modifiers; not while typing with the Text tool.' },
   { id: 'tool.rotate', label: 'Rotate Brush/Character', category: 'Shortcuts: Navigation', kind: 'tool', defaultAccelerator: 'R', context: 'Brush tool rotates the brush; Draw/CharDraw/RvsPen rotate the selected character.' },
+
+  // Transport Control (Play/Stop/Loop) -- Animation Tools feature. Only
+  // active while the Transport Control bar is open (toggled via
+  // menu.view.toggleTransportControls above).
+  { id: 'tool.transportPlayStop', label: 'Transport: Play/Stop', category: 'Shortcuts: Transport', kind: 'tool', defaultAccelerator: 'CmdOrCtrl+Alt+Space', context: 'Only while the Transport Control bar is open.' },
+  { id: 'tool.transportStepBack', label: 'Transport: Step Back One Frame', category: 'Shortcuts: Transport', kind: 'tool', defaultAccelerator: 'Ctrl+Alt+Left', context: 'Only while the Transport Control bar is open. Stops playback and steps to the previous screen.' },
+  { id: 'tool.transportStepForward', label: 'Transport: Step Forward One Frame', category: 'Shortcuts: Transport', kind: 'tool', defaultAccelerator: 'Ctrl+Alt+Right', context: 'Only while the Transport Control bar is open. Stops playback and steps to the next screen.' },
 ];
 
 export const KEYBINDING_ACTIONS: readonly KeybindingAction[] = [...MENU_ACTIONS, ...TOOL_ACTIONS];

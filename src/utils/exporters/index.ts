@@ -7,7 +7,7 @@ import { saveAsm, genAsm } from './asm'
 import { saveBASIC } from './basic'
 import { saveGIF } from './gif'
 import { savePNG, getPNG } from './png'
-import { saveJSON, getJSON } from './json'
+import { saveJSON, getJSON, getJSONMulti } from './json'
 import { saveSEQ } from './seq'
 import { savePET } from './pet'
 import { saveD64 } from './d64'
@@ -438,6 +438,7 @@ export {
   saveD64,
   saveCbase,
   getJSON,
+  getJSONMulti,
   getPNG,
   saveExecutablePlayer,
   savePlayer,

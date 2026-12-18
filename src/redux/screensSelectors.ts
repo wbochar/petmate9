@@ -17,3 +17,9 @@ export function getCurrentScreenFramebufIndex(state: RootState) {
   return null;
 }
 
+/** Ordered (selection-order) array of framebuf ids multi-selected via
+ *  Ctrl/Cmd+Click on their tab. See Screens.selectedFrames's doc comment. */
+export function getSelectedFrames(state: RootState) {
+  return state.screens.selectedFrames
+}
+

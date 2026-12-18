@@ -7,6 +7,7 @@ import Toolbar from './Toolbar'
 import FramebufferTabs from './FramebufferTabs'
 import Settings from './Settings'
 import ResizeSettings from './ResizeSettings'
+import RenameFramesModal from './RenameFramesModal'
 import ProgressModal from './ProgressModal';
 import CustomFontsModal from './CustomFontsModal';
 import ExportModal from './ExportModal'
@@ -188,6 +189,7 @@ export class AppView extends Component<AppViewProps> {
         </FileDrop>
         <Settings />
         <ResizeSettings  />
+        <RenameFramesModal />
         <CustomFontsModal />
         <ExportModal />
         <ImportModal />

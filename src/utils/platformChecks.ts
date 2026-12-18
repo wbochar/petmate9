@@ -127,6 +127,32 @@ export function describeFramePlatform(fb: FrameLike | null | undefined): string 
   return c;
 }
 
+// Short, filename-safe {computer, frameType} tokens for the "Rename All
+// Frames..." dialog (see redux/screens.ts's renameFrames thunk). Distinct
+// from describeFramePlatform above, which produces a longer human-readable
+// label (e.g. "C64 (upper)") not meant to be embedded in a generated name.
+const FRAME_NAMING_TOKENS: Record<string, { computer: string; frameType: string }> = {
+  upper: { computer: 'C64', frameType: 'Upper' },
+  lower: { computer: 'C64', frameType: 'Lower' },
+  dirart: { computer: 'C64', frameType: 'DirArt' },
+  cbaseUpper: { computer: 'C64', frameType: 'CbaseUpper' },
+  cbaseLower: { computer: 'C64', frameType: 'CbaseLower' },
+  c128Upper: { computer: 'C128', frameType: 'Upper' },
+  c128Lower: { computer: 'C128', frameType: 'Lower' },
+  c128vdc: { computer: 'C128VDC', frameType: 'VDC' },
+  c16Upper: { computer: 'C16', frameType: 'Upper' },
+  c16Lower: { computer: 'C16', frameType: 'Lower' },
+  vic20Upper: { computer: 'VIC20', frameType: 'Upper' },
+  vic20Lower: { computer: 'VIC20', frameType: 'Lower' },
+  petGfx: { computer: 'PET', frameType: 'Graphics' },
+  petBiz: { computer: 'PET', frameType: 'Business' },
+};
+
+export function frameNamingTokens(fb: FrameLike | null | undefined): { computer: string; frameType: string } {
+  if (!fb) return { computer: 'Unknown', frameType: 'Unknown' };
+  return FRAME_NAMING_TOKENS[fb.charset] ?? { computer: fb.charset, frameType: fb.charset };
+}
+
 // D64 export (DirArt directory art) criteria:
 //   - charset must be 'dirart'
 //   - width must be 16 chars

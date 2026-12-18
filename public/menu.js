@@ -732,6 +732,19 @@ module.exports = class MenuBuilder {
           click: () => {
             this.sendMenuCommand('remove-frame');
           }
+        },
+        {
+          label: 'Restore &Deleted Frame', accelerator: this.accel('menu.frames.restoreDeleted', 'Command+Shift+R'),
+          click: () => {
+            this.sendMenuCommand('restore-deleted-frame');
+          }
+        },
+        { type: 'separator' },
+        {
+          label: 'Rename All Frames...', accelerator: this.accel('menu.frames.renameAll'),
+          click: () => {
+            this.sendMenuCommand('rename-all-frames');
+          }
         }
       ]
     }
@@ -762,6 +775,14 @@ module.exports = class MenuBuilder {
           label: 'Zoom x1', accelerator: this.accel('menu.view.zoom1x', 'Command+0'),
           click: () => {
             this.sendMenuCommand('zoom-1x-left');
+          }
+        },
+        { type: 'separator' },
+        {
+          label: 'Toggle Transport Controls',
+          accelerator: this.accel('menu.view.toggleTransportControls', 'Command+Shift+P'),
+          click: () => {
+            this.sendMenuCommand('toggle-transport-controls');
           }
         },
         { type: 'separator' },
@@ -1248,6 +1269,19 @@ module.exports = class MenuBuilder {
             click: () => {
               this.sendMenuCommand('remove-frame');
             }
+          },
+          {
+            label: 'Restore &Deleted Frame', accelerator: this.accel('menu.frames.restoreDeleted', 'Ctrl+Shift+R'),
+            click: () => {
+              this.sendMenuCommand('restore-deleted-frame');
+            }
+          },
+          { type: 'separator' },
+          {
+            label: 'Rename All Frames...', accelerator: this.accel('menu.frames.renameAll'),
+            click: () => {
+              this.sendMenuCommand('rename-all-frames');
+            }
           }
         ]
       },
@@ -1277,6 +1311,14 @@ module.exports = class MenuBuilder {
             label: 'Zoom x1', accelerator: this.accel('menu.view.zoom1x', 'Ctrl+0'),
             click: () => {
               this.sendMenuCommand('zoom-1x-left');
+            }
+          },
+          { type: 'separator' },
+          {
+            label: 'Toggle Transport Controls',
+            accelerator: this.accel('menu.view.toggleTransportControls', 'Ctrl+Shift+P'),
+            click: () => {
+              this.sendMenuCommand('toggle-transport-controls');
             }
           },
           { type: 'separator' },

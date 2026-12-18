@@ -66,6 +66,8 @@ const SET_ULTIMATE_PRESETS = 'SET_ULTIMATE_PRESETS'
 const SET_COLOR_SORT_MODE = 'SET_COLOR_SORT_MODE'
 const SET_SHOW_COLOR_NUMBERS = 'SET_SHOW_COLOR_NUMBERS'
 const SET_SHOW_TRANSPARENCY = 'SET_SHOW_TRANSPARENCY'
+const SET_SHOW_FRAME_DIMENSIONS = 'SET_SHOW_FRAME_DIMENSIONS'
+const SET_SHOW_FRAME_NUMBERS = 'SET_SHOW_FRAME_NUMBERS'
 const SET_THEME_MODE = 'SET_THEME_MODE'
 const SET_SHIFT_DRAWING_MODE = 'SET_SHIFT_DRAWING_MODE'
 const SET_EMULATOR_PATH = 'SET_EMULATOR_PATH'
@@ -159,6 +161,8 @@ const initialState: RSettings = {
   colorSortMode: 'default' as ColorSortMode,
   showColorNumbers: false,
   showTransparency: true,
+  showFrameDimensions: true,
+  showFrameNumbers: true,
   themeMode: 'system' as ThemeMode,
   shiftDrawingMode: 'axisLock' as ShiftDrawingMode,
   emulatorPaths: defaultEmulatorPaths,
@@ -311,6 +315,8 @@ function fromJson(json: SettingsJson): RSettings {
     colorSortMode: json.colorSortMode === undefined ? init.colorSortMode : json.colorSortMode,
     showColorNumbers: json.showColorNumbers === undefined ? init.showColorNumbers : json.showColorNumbers,
     showTransparency: json.showTransparency === undefined ? init.showTransparency : json.showTransparency,
+    showFrameDimensions: json.showFrameDimensions === undefined ? init.showFrameDimensions : json.showFrameDimensions,
+    showFrameNumbers: json.showFrameNumbers === undefined ? init.showFrameNumbers : json.showFrameNumbers,
     themeMode: json.themeMode === undefined ? init.themeMode : json.themeMode,
     shiftDrawingMode: json.shiftDrawingMode === undefined ? init.shiftDrawingMode : json.shiftDrawingMode,
     emulatorPaths: json.emulatorPaths === undefined ? init.emulatorPaths : { ...init.emulatorPaths, ...json.emulatorPaths },
@@ -428,6 +434,12 @@ interface SetShowColorNumbersArgs extends BranchArgs {
 interface SetShowTransparencyArgs extends BranchArgs {
   show: boolean;
 }
+interface SetShowFrameDimensionsArgs extends BranchArgs {
+  show: boolean;
+}
+interface SetShowFrameNumbersArgs extends BranchArgs {
+  show: boolean;
+}
 interface SetThemeModeArgs extends BranchArgs {
   mode: ThemeMode;
 }
@@ -480,6 +492,8 @@ const actionCreators = {
   setColorSortMode: (data: SetColorSortModeArgs) => createAction(SET_COLOR_SORT_MODE, data),
   setShowColorNumbers: (data: SetShowColorNumbersArgs) => createAction(SET_SHOW_COLOR_NUMBERS, data),
   setShowTransparency: (data: SetShowTransparencyArgs) => createAction(SET_SHOW_TRANSPARENCY, data),
+  setShowFrameDimensions: (data: SetShowFrameDimensionsArgs) => createAction(SET_SHOW_FRAME_DIMENSIONS, data),
+  setShowFrameNumbers: (data: SetShowFrameNumbersArgs) => createAction(SET_SHOW_FRAME_NUMBERS, data),
   setThemeMode: (data: SetThemeModeArgs) => createAction(SET_THEME_MODE, data),
   setShiftDrawingMode: (data: SetShiftDrawingModeArgs) => createAction(SET_SHIFT_DRAWING_MODE, data),
   setEmulatorPath: (data: SetEmulatorPathArgs) => createAction(SET_EMULATOR_PATH, data),
@@ -835,6 +849,16 @@ export function reducer(
     case SET_SHOW_TRANSPARENCY: {
       return updateBranch(state, action.data.branch, {
         showTransparency: action.data.show
+      });
+    }
+    case SET_SHOW_FRAME_DIMENSIONS: {
+      return updateBranch(state, action.data.branch, {
+        showFrameDimensions: action.data.show
+      });
+    }
+    case SET_SHOW_FRAME_NUMBERS: {
+      return updateBranch(state, action.data.branch, {
+        showFrameNumbers: action.data.show
       });
     }
     case SET_THEME_MODE: {

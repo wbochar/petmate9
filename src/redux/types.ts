@@ -260,6 +260,10 @@ export interface Settings {
   colorSortMode: ColorSortMode;
   showColorNumbers: boolean;
   showTransparency: boolean;
+  /** Show the WxH dimensions label on each frame tab's thumbnail. */
+  showFrameDimensions: boolean;
+  /** Show the 1-based frame number label on each frame tab's thumbnail. */
+  showFrameNumbers: boolean;
   themeMode: ThemeMode;
   /** SHIFT+click behavior while a paint tool is active. Defaults to 'axisLock'. */
   shiftDrawingMode: ShiftDrawingMode;
@@ -291,9 +295,41 @@ export interface Settings {
 };
 
 
+/** Snapshot of a removed screen's framebuf content + UI state, pushed onto
+ *  Screens.deletedFrames so it can be restored (see redux/screens.ts's
+ *  restoreLastDeletedFrame). This is a session-only, LIFO "last deleted
+ *  frame" stack -- NOT the same mechanism as redux-undo's per-framebuf
+ *  Ctrl+Z history (see redux/framebufList.ts), which never tracks
+ *  whole-screen add/remove at all. */
+export interface DeletedFrameSnapshot {
+  /** The screen-list index the frame occupied at the moment it was
+   *  removed. Used to reinsert it back at (approximately) the same
+   *  position -- see restoreLastDeletedFrame's insertAfterIndex math. */
+  screenIndex: number;
+  framebuf: Framebuf;
+  uiState?: FramebufUIState;
+}
+
+/** Caps the number of recently-deleted frames retained for "Restore Deleted
+ *  Frame" (see redux/screens.ts). Each entry holds a full Framebuf pixel
+ *  snapshot, so this is bounded to avoid unbounded memory growth over a
+ *  long session of repeated deletes. */
+export const MAX_DELETED_FRAMES = 20;
+
 export interface Screens {
   current: number;
   list: number[];
+  /** Ordered (selection-order, not list-order) array of framebuf ids
+   *  multi-selected via Ctrl/Cmd+Click on their tab. Empty or
+   *  single-element arrays are treated as "no multi-selection" --
+   *  consumers should gate group behavior on `selectedFrames.length >= 2`.
+   *  Pruned/remapped whenever a screen is removed (see
+   *  reducers/index.ts's REMOVE_SCREEN_AND_FRAMEBUF handling). */
+  selectedFrames: number[];
+  /** LIFO stack of recently-deleted frame snapshots -- see
+   *  DeletedFrameSnapshot's doc comment above. Capped at
+   *  MAX_DELETED_FRAMES, oldest entries dropped first. */
+  deletedFrames: DeletedFrameSnapshot[];
 };
 
 
@@ -388,6 +424,21 @@ export interface MirrorDrawSettings {
   stampOrientation: MirrorDrawStampOrientation;
 }
 
+/** Transport Control playback mode (see containers/TransportControlBar.tsx
+ *  and utils/transportPlayback.ts):
+ *  - loop: wraps/bounces back to the start indefinitely until Stop.
+ *  - playOnce: stops automatically after completing a single pass.
+ *  - pingPong: bounces back and forth between the range endpoints instead
+ *    of wrapping; combines with both loop and playOnce. */
+export type TransportPlaybackMode = 'loop' | 'playOnce' | 'pingPong';
+/** Which frames a Transport Control playback pass covers:
+ *  - all: every screen in the project, in tab order.
+ *  - startEnd: an inclusive index range [transportRangeStart, transportRangeEnd].
+ *  - selected: whatever frames are currently Ctrl/Cmd+Click multi-selected
+ *    (Screens.selectedFrames), in selection order. Only meaningful when
+ *    2+ frames are selected. */
+export type TransportRangeMode = 'all' | 'startEnd' | 'selected';
+
 /** Texture canvas pen modes, cycled by the Texture panel's pencil button:
  *  - none:    drag draws a selection box (captures existing canvas content as a brush)
  *  - box:     drag draws a box that gets filled with the current texture
@@ -447,6 +498,7 @@ export interface Toolbar {
   spacebarKey: boolean;
   showSettings: boolean;
   showResizeSettings: boolean;
+  showRenameFrames: boolean;
   resizeWidth: number;
   resizeHeight: number;
   resizeCrop: boolean;
@@ -522,6 +574,18 @@ export interface Toolbar {
   newScreenSize: { width: number, height: number };
 
   framebufUIState: {[framebufIndex: number]: FramebufUIState};
+
+  /** Transport Control bar (Play/Stop/Loop) -- session-only UI/playback
+   *  state, not persisted to Settings or workspace files. See
+   *  containers/TransportControlBar.tsx and utils/transportPlayback.ts. */
+  transportOpen: boolean;
+  transportPlaying: boolean;
+  transportMode: TransportPlaybackMode;
+  transportReverse: boolean;
+  transportFps: number;
+  transportRangeMode: TransportRangeMode;
+  transportRangeStart: number;
+  transportRangeEnd: number;
 }
 
 export type UndoableFramebuf = StateWithHistory<Framebuf>;
@@ -577,6 +641,8 @@ export interface SettingsJson {
   colorSortMode?: ColorSortMode;
   showColorNumbers?: boolean;
   showTransparency?: boolean;
+  showFrameDimensions?: boolean;
+  showFrameNumbers?: boolean;
   themeMode?: ThemeMode;
   shiftDrawingMode?: ShiftDrawingMode;
   emulatorPaths?: Partial<EmulatorPaths>;

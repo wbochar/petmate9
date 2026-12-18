@@ -87,6 +87,12 @@ describe('settings reducer default state', () => {
     expect(state.saved.showTransparency).toBe(true);
   });
 
+  it('defaults showFrameDimensions and showFrameNumbers to true', () => {
+    const state = defaultState();
+    expect(state.saved.showFrameDimensions).toBe(true);
+    expect(state.saved.showFrameNumbers).toBe(true);
+  });
+
   it('defaults mirrorDraw to off/copy/translate', () => {
     const state = defaultState();
     expect(state.saved.mirrorDraw).toEqual({
@@ -310,6 +316,33 @@ describe('SET_SHOW_TRANSPARENCY', () => {
     }));
     expect(next.editing.showTransparency).toBe(false);
     expect(next.saved.showTransparency).toBe(true);
+  });
+});
+
+describe('SET_SHOW_FRAME_DIMENSIONS / SET_SHOW_FRAME_NUMBERS', () => {
+  it('toggles each independently without affecting the other', () => {
+    const state = defaultState();
+    const next = reducer(state, actions.setShowFrameDimensions({
+      branch: 'editing',
+      show: false,
+    }));
+    expect(next.editing.showFrameDimensions).toBe(false);
+    expect(next.editing.showFrameNumbers).toBe(true);
+    expect(next.saved.showFrameDimensions).toBe(true);
+
+    const next2 = reducer(next, actions.setShowFrameNumbers({
+      branch: 'editing',
+      show: false,
+    }));
+    expect(next2.editing.showFrameDimensions).toBe(false);
+    expect(next2.editing.showFrameNumbers).toBe(false);
+  });
+
+  it('loads from JSON, defaulting to true when absent', () => {
+    const state = defaultState();
+    const next = reducer(state, actions.load({ showFrameDimensions: false }));
+    expect(next.saved.showFrameDimensions).toBe(false);
+    expect(next.saved.showFrameNumbers).toBe(true);
   });
 });
 

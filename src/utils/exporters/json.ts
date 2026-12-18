@@ -150,3 +150,19 @@ export function getJSON(fb: FramebufWithFont, customFonts: CustomFonts): string 
 
     return JSON.stringify(json);
 }
+
+// Multi-frame variant of getJSON above, used when 2+ frames are Ctrl/Cmd+
+// Click multi-selected (FramebufferTabs.tsx's group Copy). `framebufs` is
+// an ARRAY here (vs. getJSON's single object) -- see
+// utils/clipboardFramebuffer.ts's parseClipboardFramebufferPayloadMulti for
+// the paste side, which accepts both this shape and getJSON's legacy
+// single-object shape so old single-frame copies still paste correctly.
+export function getJSONMulti(fbs: FramebufWithFont[], customFonts: CustomFonts): string {
+    const json = {
+      version: 1,
+      framebufs: fbs,
+      charsets: buildCustomFontData(fbs, customFonts),
+    };
+
+    return JSON.stringify(json);
+}

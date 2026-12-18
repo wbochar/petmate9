@@ -1,4 +1,4 @@
-import { mkArray, arraySet, arrayInsertAt, arrayRemoveAt, maybeDefault, maybe } from './fp';
+import { mkArray, arraySet, arrayInsertAt, arrayRemoveAt, arrayMoveGroup, maybeDefault, maybe } from './fp';
 
 describe('mkArray', () => {
   it('creates an array of the given length initialized by the callback', () => {
@@ -69,6 +69,41 @@ describe('arrayRemoveAt', () => {
     const arr = [1, 2, 3];
     arrayRemoveAt(arr, 1);
     expect(arr).toEqual([1, 2, 3]);
+  });
+});
+
+describe('arrayMoveGroup', () => {
+  it('moves a contiguous-after-removal group of ids to sit before the drop target, preserving selection order', () => {
+    // Select ids 1 and 4 (selection order [4, 1]), drop before id 3.
+    const result = arrayMoveGroup([0, 1, 2, 3, 4], [4, 1], 3);
+    expect(result).toEqual([0, 2, 4, 1, 3]);
+  });
+
+  it('handles dropping before an id earlier in the array than the moved items', () => {
+    const result = arrayMoveGroup([0, 1, 2, 3, 4], [3, 4], 1);
+    expect(result).toEqual([0, 3, 4, 1, 2]);
+  });
+
+  it('is a no-op (same reference) when the drop target is itself part of the moved group', () => {
+    const arr = [0, 1, 2, 3];
+    const result = arrayMoveGroup(arr, [1, 2], 2);
+    expect(result).toBe(arr);
+  });
+
+  it('is a no-op (same reference) when movedIds is empty', () => {
+    const arr = [0, 1, 2];
+    const result = arrayMoveGroup(arr, [], 1);
+    expect(result).toBe(arr);
+  });
+
+  it('appends the moved group at the end when dropBefore is not found', () => {
+    const result = arrayMoveGroup([0, 1, 2], [0], 99);
+    expect(result).toEqual([1, 2, 0]);
+  });
+
+  it('ignores moved ids that no longer exist in the array', () => {
+    const result = arrayMoveGroup([0, 1, 2], [99, 0], 2);
+    expect(result).toEqual([1, 0, 2]);
   });
 });
 

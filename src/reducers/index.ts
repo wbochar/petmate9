@@ -92,6 +92,13 @@ const rootReducerTop = (
       // Every remaining screen's framebuf id that sat after the removed
       // one shifts down by one once framebufList is spliced below.
       const remappedList = listWithoutScreen.map(id => id > removedFbId ? id - 1 : id);
+      // Mirror the same id remap for the Ctrl/Cmd+Click multi-selection
+      // (Screens.selectedFrames), and drop the removed frame's own id from
+      // it if present -- otherwise a stale/out-of-range id could linger in
+      // the selection after its tab is gone.
+      const remappedSelectedFrames = state.screens.selectedFrames
+        .filter(id => id !== removedFbId)
+        .map(id => id > removedFbId ? id - 1 : id);
 
       // Only move `current` off of the removed screen (or shift it left
       // when a screen before it was removed); leave it alone otherwise so
@@ -128,7 +135,17 @@ const rootReducerTop = (
 
       return {
         ...state,
-        screens: { list: remappedList, current: newCurrent },
+        screens: {
+          list: remappedList,
+          current: newCurrent,
+          selectedFrames: remappedSelectedFrames,
+          // Not touched by this action -- deletedFrames is populated by a
+          // separate PUSH_DELETED_FRAME action dispatched just before this
+          // one (see redux/screens.ts's removeScreenNoPrompt), which goes
+          // through the normal combineReducers path and is therefore
+          // already reflected in state.screens by the time this case runs.
+          deletedFrames: state.screens.deletedFrames,
+        },
         framebufList: newFramebufList,
         toolbar: { ...state.toolbar, framebufUIState: newFramebufUIState },
         lastSavedSnapshot: { ...state.lastSavedSnapshot, framebufs: newLastSavedFramebufs },

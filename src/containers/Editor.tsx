@@ -126,6 +126,7 @@ import BoxesPanel, { BoxesHeaderControls } from "../components/BoxesPanel";
 import TexturePanel, { TextureHeaderControls } from "../components/TexturePanel";
 import LineDrawPanel from "../components/LineDrawPanel";
 import MirrorDrawPanel from "../components/MirrorDrawPanel";
+import TransportControlBar from "./TransportControlBar";
 import { ConvertResult } from "../utils/petsciiConverter";
 import { getPixelStretchX, resolveColumnMode } from "../utils/platformChecks";
 
@@ -2993,6 +2994,7 @@ interface EditorProps {
   numFgColors: number;
   pixelStretchX: number;
   mirrorDraw: MirrorDrawSettings;
+  transportOpen: boolean;
 }
 // moved from EditorProps
 //zoom: Zoom;
@@ -3186,6 +3188,11 @@ class Editor extends Component<EditorProps & EditorDispatch> {
             boxSizing: "border-box",
           }}
         >
+          {this.props.transportOpen && (
+            <CollapsiblePanel title="Transport">
+              <TransportControlBar />
+            </CollapsiblePanel>
+          )}
           <CollapsiblePanel
             title={`Colors (${getCharsetDisplayName(charset, this.props.framebuf?.width, this.props.customFonts)})`}
             headerControls={
@@ -3487,6 +3494,7 @@ export default connect(
       pixelStretchX,
       font,
       mirrorDraw: getSettingsMirrorDraw(state),
+      transportOpen: state.toolbar.transportOpen,
     };
   },
   (dispatch) => {

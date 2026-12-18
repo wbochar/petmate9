@@ -25,6 +25,31 @@ export const arrayRemoveAt = <T>(arr: T[], idx: number): T[] => {
   return [...arr.slice(0, idx), ...arr.slice(idx + 1)]
 }
 
+// Move a group of elements (identified by value, e.g. framebuf ids) so they
+// sit as one contiguous block immediately before `dropBefore`, preserving
+// their original relative order. Used for FramebufferTabs' group-drag
+// reorder (dragging one of several Ctrl/Cmd+Click multi-selected tabs moves
+// the whole selection together). Returns `arr` unchanged (same reference)
+// when `dropBefore` is itself one of `movedIds` (dropping inside the
+// dragged block is a no-op) or when `movedIds` is empty.
+export const arrayMoveGroup = <T>(arr: T[], movedIds: T[], dropBefore: T): T[] => {
+  if (movedIds.length === 0 || movedIds.includes(dropBefore)) {
+    return arr;
+  }
+  const movedSet = new Set(movedIds);
+  // Preserve selection order among the moved items (not their order within
+  // `arr`), matching FramebufferTabs' "frames re-inserted in the order they
+  // were selected/dragged" semantics.
+  const moved = movedIds.filter((id) => arr.includes(id));
+  const rest = arr.filter((id) => !movedSet.has(id));
+  const dropIdx = rest.indexOf(dropBefore);
+  if (dropIdx === -1) {
+    // dropBefore no longer exists (shouldn't normally happen) -- append at the end.
+    return [...rest, ...moved];
+  }
+  return [...rest.slice(0, dropIdx), ...moved, ...rest.slice(dropIdx)]
+}
+
 export const maybeDefault = <T>(val: (T | undefined | null), defaultVal: T): T => {
   if (val === undefined || val === null) {
     return defaultVal;

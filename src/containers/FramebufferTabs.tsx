@@ -21,7 +21,7 @@ import * as toolbar from "../redux/toolbar";
 import * as screens from "../redux/screens";
 import * as selectors from "../redux/selectors";
 import * as screensSelectors from "../redux/screensSelectors";
-import { getSettingsCurrentColorPalette, getSettingsCurrentPetColorPalette, getSettingsCurrentVic20ColorPalette, getSettingsCurrentTedColorPalette } from "../redux/settingsSelectors";
+import { getSettingsCurrentColorPalette, getSettingsCurrentPetColorPalette, getSettingsCurrentVic20ColorPalette, getSettingsCurrentTedColorPalette, getSettingsShowFrameDimensions, getSettingsShowFrameNumbers } from "../redux/settingsSelectors";
 import { getColorGroup, selectPaletteForFramebuf } from "../utils/palette";
 import { getPixelStretchX } from "../utils/platformChecks";
 
@@ -42,7 +42,7 @@ import {
   RootState,
 } from "../redux/types";
 import { electron } from "../utils/electronImports";
-import { getJSON, getPNG } from "../utils/exporters";
+import { getJSON, getJSONMulti, getPNG } from "../utils/exporters";
 import { CustomFonts } from "../redux/customFonts";
 
 interface NameInputDispatchProps {
@@ -201,10 +201,20 @@ function computeContainerSize(fb: Framebuf, pixelStretchX: number = 1) {
 interface FramebufTabProps {
   id: number;
   active: boolean;
+  /** True when this tab's framebuf id is Ctrl/Cmd+Click-selected -- shown
+   *  starting with the very first selected tab (not gated on 2+), so the
+   *  user sees immediate feedback on each click. Rendered as a dashed
+   *  outline (see FramebufferTabs.module.css's .multiSelected), independent
+   *  of/alongside `active`'s solid outline. */
+  isMultiSelected?: boolean;
   framebufId: number;
   framebuf: Framebuf;
   colorPalette: Rgb[];
   font: Font;
+  /** UI preference toggles (src/redux/settings.ts's showFrameDimensions/
+   *  showFrameNumbers) -- gate the two bottom corner badges independently. */
+  showDimensions: boolean;
+  showFrameNumber: boolean;
   draggable?: boolean;
   onDragStartTab?: (e: React.DragEvent<HTMLDivElement>) => void;
   onDragOverTab?: (e: React.DragEvent<HTMLDivElement>) => void;
@@ -213,6 +223,9 @@ interface FramebufTabProps {
 
   setName: (name: string, framebufId: number) => void;
   onSetActiveTab: (id: number) => void;
+  /** Ctrl/Cmd+Click: toggle this tab's framebuf id in/out of the
+   *  multi-selection instead of activating it. */
+  onToggleSelectTab: (framebufId: number) => void;
   onDuplicateTab: (id: number) => void;
   onRemoveTab: (id: number) => void;
   onCopyTab: (id: number) => void;
@@ -223,8 +236,12 @@ interface FramebufTabProps {
 class FramebufTab extends PureComponent<FramebufTabProps> {
   tabRef = React.createRef<HTMLDivElement>();
 
-  handleSelect = () => {
-    this.props.onSetActiveTab(this.props.id);
+  handleSelect = (e: React.MouseEvent) => {
+    if (e.ctrlKey || e.metaKey) {
+      this.props.onToggleSelectTab(this.props.framebufId);
+    } else {
+      this.props.onSetActiveTab(this.props.id);
+    }
   };
 
   handleMenuDuplicate = () => {
@@ -284,7 +301,7 @@ class FramebufTab extends PureComponent<FramebufTabProps> {
     const bord = utils.colorIndexToCssRgb(colorPalette, borderColor);
     const pixelStretchX = getPixelStretchX(this.props.framebuf);
     const { scaleX, scaleY } = computeContainerSize(this.props.framebuf, pixelStretchX);
-    const s = {
+    const s: CSSProperties = {
       width: "120px",
       height: "75px",
       backgroundColor: "#000",
@@ -292,6 +309,7 @@ class FramebufTab extends PureComponent<FramebufTabProps> {
       borderWidth: "5px",
       borderColor: bord,
       overflow: "hidden",
+      position: "relative",
     };
     const scaleStyle: CSSProperties = {
       transform: `scale(${scaleX}, ${scaleY})`,
@@ -347,7 +365,8 @@ class FramebufTab extends PureComponent<FramebufTabProps> {
             onClick={this.handleSelect}
             className={classnames(
               styles.tab,
-              this.props.active ? styles.active : null
+              this.props.active ? styles.active : null,
+              this.props.isMultiSelected ? styles.multiSelected : null
             )}
             style={s}
           >
@@ -362,22 +381,42 @@ class FramebufTab extends PureComponent<FramebufTabProps> {
                 colorPalette={colorPalette}
               />
             </div>
-            <div
-              style={{
-                backgroundColor: "#444",
-                color: "#fff",
-                padding: "2px",
-                position: "relative",
-                marginLeft: "auto",
-                marginTop: "54px",
-                width: "fit-content",
-                fontSize: ".8em",
-                textAlign: "right",
-                border: "0px solid #000",
-              }}
-            >
-              {width}x{height}
-            </div>
+            {this.props.showFrameNumber ? (
+              <div
+                style={{
+                  backgroundColor: "#444",
+                  color: "#fff",
+                  padding: "2px",
+                  position: "absolute",
+                  left: "2px",
+                  bottom: "2px",
+                  width: "fit-content",
+                  fontSize: ".8em",
+                  textAlign: "left",
+                  border: "0px solid #000",
+                }}
+              >
+                {this.props.id + 1}
+              </div>
+            ) : null}
+            {this.props.showDimensions ? (
+              <div
+                style={{
+                  backgroundColor: "#444",
+                  color: "#fff",
+                  padding: "2px",
+                  position: "absolute",
+                  right: "2px",
+                  bottom: "2px",
+                  width: "fit-content",
+                  fontSize: ".8em",
+                  textAlign: "right",
+                  border: "0px solid #000",
+                }}
+              >
+                {width}x{height}
+              </div>
+            ) : null}
           </div>
         </ContextMenuArea>
         <NameEditor
@@ -549,10 +588,16 @@ interface FramebufferTabsDispatch {
 interface FramebufferTabsProps {
   screens: number[];
   activeScreen: number;
+  /** Ordered (selection-order) array of framebuf ids Ctrl/Cmd+Click
+   *  multi-selected across the frame tabs. See Screens.selectedFrames's
+   *  doc comment in redux/types.ts. */
+  selectedFrames: number[];
   colorPalette: Rgb[];
   vic20colorPalette: Rgb[];
   petcolorPalette: Rgb[];
   tedcolorPalette: Rgb[];
+  showFrameDimensions: boolean;
+  showFrameNumbers: boolean;
   newScreenSize: { width: number; height: number };
   customFonts: CustomFonts;
 
@@ -569,6 +614,16 @@ export class FramebufferTabs_ extends Component<
   FramebufferTabsProps & FramebufferTabsDispatch
 > {
   dragFromIndex: number | null = null;
+  // Non-null only while dragging a tab that's part of a 2+ multi-selection
+  // -- holds the full set of framebuf ids being dragged together as a
+  // group (see handleTabDragStart/handleTabDrop below).
+  dragGroupIds: number[] | null = null;
+  // The framebuf id of the tab the user actually grabbed to start a group
+  // drag -- used to decide drag direction (see handleTabDrop) so dropping
+  // onto the last tab while dragging forward can move the group past it,
+  // matching single-tab drag's existing "drop on last tab moves to the
+  // very end" behavior.
+  dragAnchorId: number | null = null;
 
   getPaletteForFramebuf = (framebuf: Framebuf): Rgb[] => {
     return selectPaletteForFramebuf(framebuf, {
@@ -578,26 +633,39 @@ export class FramebufferTabs_ extends Component<
       pet: this.props.petcolorPalette,
     });
   };
+
+  // Whether `framebufId` is part of an active 2+ multi-selection -- single
+  // (or empty) selections are treated as "no multi-selection" so a normal
+  // click/context-menu action on a lone selected tab behaves exactly as if
+  // nothing were selected at all. Used to decide whether Remove/Duplicate/
+  // Copy/drag should act on the whole group or just the one tab.
+  isPartOfMultiSelection = (framebufId: number): boolean => {
+    return this.props.selectedFrames.length >= 2 && this.props.selectedFrames.includes(framebufId);
+  };
+
+  // Whether `framebufId` is Ctrl/Cmd+Click-selected at all (even just one
+  // tab so far) -- used purely for the dashed-outline visual indicator, so
+  // the very first Ctrl/Cmd+Click a user makes shows feedback immediately
+  // instead of only appearing once a second tab is selected.
+  isSelected = (framebufId: number): boolean => {
+    return this.props.selectedFrames.includes(framebufId);
+  };
+
+  handleToggleSelectTab = (framebufId: number) => {
+    this.props.Screens.toggleFrameSelection(framebufId);
+  };
+
   handleActiveClick = (idx: number) => {
-    // Switch foreground colour group BEFORE the screen change so that
-    // tool panels (Lines, Boxes, etc.) render with the correct palette
-    // and colour in a single frame.
-    const currentFbId = this.props.screens[this.props.activeScreen];
-    const newFbId = this.props.screens[idx];
-    const currentFb = this.props.getFramebufByIndex(currentFbId);
-    const newFb = this.props.getFramebufByIndex(newFbId);
-    if (currentFb && newFb) {
-      const curGroup = getColorGroup(currentFb.charset, currentFb.width);
-      const newGroup = getColorGroup(newFb.charset, newFb.width);
-      if (curGroup !== newGroup) {
-        this.props.Toolbar.switchForegroundGroup(curGroup, newGroup);
-        if (newGroup === 'pet') {
-          this.props.Toolbar.setBoxForceForeground(true);
-          this.props.Toolbar.setTextureForceForeground(true);
-        }
-      }
-    }
-    this.props.Screens.setCurrentScreenIndex(idx);
+    // Plain click always clears any multi-selection and activates just
+    // this tab (Ctrl/Cmd+Click is handled separately by
+    // handleToggleSelectTab via FramebufTab's onToggleSelectTab).
+    this.props.Screens.clearFrameSelection();
+    // setCurrentScreenIndexWithColor performs the same foreground-colour-
+    // group sync (switching BEFORE the screen change so tool panels render
+    // with the correct palette/colour in a single frame) that used to be
+    // inlined here -- now shared with the Transport Control bar's playback
+    // engine (see redux/toolbar.ts).
+    this.props.Toolbar.setCurrentScreenIndexWithColor(idx);
   };
 
   handleNewTab = () => {
@@ -630,44 +698,59 @@ export class FramebufferTabs_ extends Component<
   };
 
   handleRemoveTab = (idx: number) => {
-    this.props.Screens.removeScreen(idx);
+    const frameId = this.props.screens[idx];
+    if (this.isPartOfMultiSelection(frameId)) {
+      this.props.Screens.removeScreens(this.props.selectedFrames);
+    } else {
+      this.props.Screens.removeScreen(idx);
+    }
     // Context menu eats the ctrl key up event, so force it to false
     this.props.Toolbar.setCtrlKey(false);
   };
 
   handleDuplicateTab = (idx: number) => {
-    this.props.Screens.cloneScreen(idx);
+    const frameId = this.props.screens[idx];
+    if (this.isPartOfMultiSelection(frameId)) {
+      this.props.Screens.cloneScreens(this.props.selectedFrames);
+    } else {
+      this.props.Screens.cloneScreen(idx);
+    }
     // Context menu eats the ctrl key up event, so force it to false
     this.props.Toolbar.setCtrlKey(false);
   };
 
   handleCopyTab = (idx: number) => {
-
-
     const frameId = this.props.screens[idx];
-    const copyFrame = this.props.getFramebufByIndex(frameId);
 
-    console.log("copyFrame",copyFrame)
-
-    if (copyFrame !== null) {
-      const { font } = this.props.getFont(copyFrame);
-      const copyFrameWithFont: FramebufWithFont = {
-        ...copyFrame,
-        font,
-      };
-
-
-     // console.log(copyFrameWithFont,copyFrame);
-
-
-      const JSONData = getJSON(copyFrameWithFont, this.props.customFonts);
-
-//      console.log(JSONData);
-
+    if (this.isPartOfMultiSelection(frameId)) {
+      // Group copy: write every selected frame, in selection order, as a
+      // single multi-frame clipboard payload (see getJSONMulti).
+      const framebufs: FramebufWithFont[] = [];
+      for (const id of this.props.selectedFrames) {
+        const fb = this.props.getFramebufByIndex(id);
+        if (fb === null) continue;
+        const { font } = this.props.getFont(fb);
+        framebufs.push({ ...fb, font });
+      }
+      const jsonData = getJSONMulti(framebufs, this.props.customFonts);
       electron.clipboard.writeBuffer(
         "petmate/framebuffer",
-        Buffer.from(JSONData, "utf-8")
+        Buffer.from(jsonData, "utf-8")
       );
+    } else {
+      const copyFrame = this.props.getFramebufByIndex(frameId);
+      if (copyFrame !== null) {
+        const { font } = this.props.getFont(copyFrame);
+        const copyFrameWithFont: FramebufWithFont = {
+          ...copyFrame,
+          font,
+        };
+        const JSONData = getJSON(copyFrameWithFont, this.props.customFonts);
+        electron.clipboard.writeBuffer(
+          "petmate/framebuffer",
+          Buffer.from(JSONData, "utf-8")
+        );
+      }
     }
     // Context menu eats the ctrl key up event, so force it to false
     this.props.Toolbar.setCtrlKey(false);
@@ -711,10 +794,18 @@ export class FramebufferTabs_ extends Component<
   handlePasteTab = (idx: number) => {
     const frameId = this.props.screens[idx];
 
-    // Shared with the Ctrl+V shortcut (toolbar.ts's pasteFrame) -- see
-    // pasteFramebufferFromClipboard in redux/screens.ts for the clipboard
-    // parsing/validation/custom-font-restore logic.
-    this.props.Screens.pasteFramebufferFromClipboard(frameId);
+    // Always use the multi-frame-aware thunk: whether to paste one frame or
+    // several depends entirely on what's actually sitting on the clipboard
+    // (a legacy single-object payload vs. an array written by group Copy),
+    // NOT on whether the *paste target* tab happens to still be part of an
+    // active multi-selection -- that selection is frequently already gone
+    // by the time the user pastes (e.g. they clicked a different, unselected
+    // tab first), which previously routed here to the singular parser and
+    // silently rejected a multi-frame clipboard payload. See
+    // pasteFramebuffersFromClipboard in redux/screens.ts for the clipboard
+    // parsing/validation/custom-font-restore logic (it transparently
+    // accepts both shapes).
+    this.props.Screens.pasteFramebuffersFromClipboard(frameId);
 
     // Context menu eats the ctrl key up event, so force it to false
     this.props.Toolbar.setCtrlKey(false);
@@ -724,6 +815,14 @@ export class FramebufferTabs_ extends Component<
   handleTabDragStart = (idx: number, e: React.DragEvent<HTMLDivElement>) => {
     e.stopPropagation();
     this.dragFromIndex = idx;
+    const frameId = this.props.screens[idx];
+    // Dragging a tab that's part of a 2+ multi-selection moves the whole
+    // selected group together as a contiguous block, preserving their
+    // relative order (see handleTabDrop below) -- otherwise falls back to
+    // the existing single-tab drag behavior unchanged.
+    const isGroupDrag = this.isPartOfMultiSelection(frameId);
+    this.dragGroupIds = isGroupDrag ? [...this.props.selectedFrames] : null;
+    this.dragAnchorId = isGroupDrag ? frameId : null;
     e.dataTransfer.effectAllowed = "move";
     e.dataTransfer.setData("text/plain", `${idx}`);
   };
@@ -739,13 +838,55 @@ export class FramebufferTabs_ extends Component<
     e.preventDefault();
     e.stopPropagation();
     const fromIdx = this.dragFromIndex;
+    const groupIds = this.dragGroupIds;
+    const anchorId = this.dragAnchorId;
     this.dragFromIndex = null;
-    if (fromIdx === null || fromIdx === idx) return;
+    this.dragGroupIds = null;
+    this.dragAnchorId = null;
+    if (fromIdx === null) return;
+    if (groupIds !== null) {
+      const screens = this.props.screens;
+      // Dropping onto any tab that's itself part of the dragged group is
+      // always a no-op -- there's no other id to anchor a forward/backward
+      // re-target against, and the group's own internal order never changes.
+      if (groupIds.includes(screens[idx])) return;
+      const anchorIdx = anchorId !== null ? screens.indexOf(anchorId) : fromIdx;
+      let dropBeforeId: number;
+      if (idx > anchorIdx) {
+        // Dragging forward (to a later position): mirror single-tab drag's
+        // "drop on target inserts AFTER it" behavior -- find the next id
+        // after the drop target that ISN'T also part of the dragged group,
+        // and insert before that instead. If there's no such id (the drop
+        // target is effectively the last non-moved tab), -1 is a sentinel
+        // that can never match a real framebuf id, which makes
+        // arrayMoveGroup fall through to its "append at the end" branch --
+        // this is exactly what lets the group move past the last frame.
+        dropBeforeId = -1;
+        for (let i = idx + 1; i < screens.length; i++) {
+          if (!groupIds.includes(screens[i])) {
+            dropBeforeId = screens[i];
+            break;
+          }
+        }
+      } else {
+        // Dragging backward (or dropping on/behind the anchor itself):
+        // insert immediately before the drop target, same as before.
+        dropBeforeId = screens[idx];
+      }
+      const newOrder = fp.arrayMoveGroup(screens, groupIds, dropBeforeId);
+      if (newOrder !== screens) {
+        this.props.Screens.setScreenOrder(newOrder);
+      }
+      return;
+    }
+    if (fromIdx === idx) return;
     this.props.Screens.setScreenOrder(arrayMove(this.props.screens, fromIdx, idx));
   };
 
   handleTabDragEnd = () => {
     this.dragFromIndex = null;
+    this.dragGroupIds = null;
+    this.dragAnchorId = null;
   };
 
   // Per-tab-index caches for the drag-event callbacks below. render() maps
@@ -816,6 +957,8 @@ export class FramebufferTabs_ extends Component<
           id={i}
           framebufId={framebufId}
           onSetActiveTab={this.handleActiveClick}
+          onToggleSelectTab={this.handleToggleSelectTab}
+          isMultiSelected={this.isSelected(framebufId)}
           onRemoveTab={this.handleRemoveTab}
           onDuplicateTab={this.handleDuplicateTab}
           onCopyTab={this.handleCopyTab}
@@ -825,6 +968,8 @@ export class FramebufferTabs_ extends Component<
           active={i === this.props.activeScreen}
           font={font}
           colorPalette={currentColourPalette}
+          showDimensions={this.props.showFrameDimensions}
+          showFrameNumber={this.props.showFrameNumbers}
           setName={this.props.setFramebufName}
           draggable={true}
           onDragStartTab={this.getDragStartHandler(i)}
@@ -877,6 +1022,7 @@ export default connect(
       newScreenSize: state.toolbar.newScreenSize,
       activeScreen: screensSelectors.getCurrentScreenIndex(state),
       screens: screensSelectors.getScreens(state),
+      selectedFrames: screensSelectors.getSelectedFrames(state),
       getFramebufByIndex: (idx: number) =>
         selectors.getFramebufByIndex(state, idx),
       getFont: (fb: Framebuf) => selectors.getFramebufFont(state, fb),
@@ -885,6 +1031,8 @@ export default connect(
       vic20colorPalette: getSettingsCurrentVic20ColorPalette(state),
       petcolorPalette: getSettingsCurrentPetColorPalette(state),
       tedcolorPalette: getSettingsCurrentTedColorPalette(state),
+      showFrameDimensions: getSettingsShowFrameDimensions(state),
+      showFrameNumbers: getSettingsShowFrameNumbers(state),
     };
   },
   (dispatch) => {

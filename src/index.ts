@@ -927,6 +927,9 @@ electron.ipcRenderer.on('menu', (_event: Event, message: string, data?: any) => 
       store.dispatch(Toolbar.actions.toggleGrid())
 
       return;
+    case 'toggle-transport-controls':
+      store.dispatch(Toolbar.actions.toggleTransportOpen())
+      return;
     case 'toggle-show-transparency': {
       const next = typeof data === 'boolean'
         ? data
@@ -977,10 +980,16 @@ electron.ipcRenderer.on('menu', (_event: Event, message: string, data?: any) => 
 
       return;
     case 'duplicate-frame':
-      store.dispatch(Screens.actions.cloneScreen(-1))
+      store.dispatch(Screens.actions.cloneCurrentOrSelectedScreens())
       return;
     case 'remove-frame':
-      store.dispatch(Screens.actions.removeScreen(-1))
+      store.dispatch(Screens.actions.removeCurrentOrSelectedScreens())
+      return;
+    case 'restore-deleted-frame':
+      store.dispatch(Screens.actions.restoreLastDeletedFrame())
+      return;
+    case 'rename-all-frames':
+      store.dispatch(Toolbar.actions.setShowRenameFrames(true))
       return;
     case 'custom-fonts':
       store.dispatch(Toolbar.actions.setShowCustomFonts(true))
@@ -997,7 +1006,7 @@ electron.ipcRenderer.on('menu', (_event: Event, message: string, data?: any) => 
       //Fix
       return;
     case 'copy-frame':
-      store.dispatch(Toolbar.actions.copyCurrentFrame())
+      store.dispatch(Toolbar.actions.copyCurrentOrSelectedFrames())
       console.log("Copy Current Frame to Clipboard")
       return;
     case 'copy-png':

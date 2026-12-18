@@ -811,4 +811,26 @@ export function promptProceedWithUnsavedChangesInFramebuf(state: RootState, fbIn
   return true;
 }
 
+// Batch variant of promptProceedWithUnsavedChangesInFramebuf: shows a
+// single confirmation dialog covering every framebuf in `fbIndexes`
+// (instead of one dialog per framebuf) when ANY of them has unsaved
+// changes. Used by redux/screens.ts's removeScreens so multi-selecting
+// several frames and removing them produces at most one confirmation
+// prompt for the whole batch.
+//
+// Returns: true if it's ok to continue, false otherwise.
+export function promptProceedWithUnsavedChangesInFramebufs(state: RootState, fbIndexes: number[], msg: { title: string, detail: string }) {
+  if (fbIndexes.some(fbIndex => selectors.anyUnsavedChangesInFramebuf(state, fbIndex))) {
+    const { dialog } = electron.remote;
+    return dialog.showMessageBoxSync({
+      type: 'question',
+      buttons: [msg.title, 'Cancel'],
+      cancelId: 1,
+      message: 'One or more screens contain unsaved changes.',
+      detail: msg.detail
+    }) === 0;
+  }
+  return true;
+}
+
 export { drawLine, colorPalettes, vic20ColorPalettes, petColorPalettes }

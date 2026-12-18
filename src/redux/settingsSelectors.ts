@@ -103,6 +103,14 @@ export const getSettingsShowTransparency = (state: RootState) => {
   return getSettings(state).showTransparency
 }
 
+export const getSettingsShowFrameDimensions = (state: RootState) => {
+  return getSettings(state).showFrameDimensions
+}
+
+export const getSettingsShowFrameNumbers = (state: RootState) => {
+  return getSettings(state).showFrameNumbers
+}
+
 export const getSettingsThemeMode = (state: RootState) => {
   return getSettings(state).themeMode
 }
