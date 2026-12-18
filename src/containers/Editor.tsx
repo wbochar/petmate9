@@ -61,7 +61,7 @@ import { effectiveGlyph, effectiveAttr, VDC_ATTR_REVERSE, VDC_ATTR_UNDERLINE, en
 import { effectivePixelsEqual, EffectivePixelOptions, resolveEffectivePixel } from "../utils/effectivePixel";
 import { generateBox } from "../utils/boxGen";
 import { sampleTexturePattern } from "../utils/texturePattern";
-import { drawCharLine, drawChunkyLine, drawCharCircle, drawChunkyCircle, LinePixel } from "../utils/chunkyLine";
+import { drawCharLine, drawChunkyLine, drawCharCircle, drawChunkyCircle, LinePixel, ChunkyMergeLookup } from "../utils/chunkyLine";
 import {
   validFloodCoordinates as validFloodCoordinatesImpl,
   setFloodFill as setFloodFillImpl,
@@ -75,7 +75,16 @@ import {
 import { fadeApply as fadeApplyImpl } from "./editorTools/fadeTools";
 import { createMirrorAwareFramebufferDispatch } from "./editorTools/mirrorDrawDispatch";
 import { findTransformedChar } from "../redux/brush";
-import { computeMirroredPositions, mirrorLinePixelsForPreview } from "../utils/mirrorDraw";
+import {
+  computeMirroredPositions,
+  computeMirroredCoords,
+  mirrorBrushForPreview,
+  mirrorRegionsForPreview,
+  mirrorCellEndpoints,
+  mirrorSubPixelEndpoints,
+  mirrorBoundingBoxes,
+  shouldSubstituteGlyph,
+} from "../utils/mirrorDraw";
 
 import styles from "./Editor.module.css";
 import {
@@ -259,6 +268,7 @@ interface FramebufferViewProps {
   pinchZoomSensitivity: number;
   lineDrawActive: boolean;
   lineDrawChunkyMode: boolean;
+  lineDrawMergeMode: boolean;
   lineDrawPoints: Coord2[];
   guideLayerDragOffset: { dx: number; dy: number } | null;
   showTransparency: boolean;
@@ -275,6 +285,13 @@ interface FramebufferViewProps {
 
 interface FramebufferViewDispatch {
   Framebuffer: framebuf.PropsFromDispatch;
+  // Unwrapped (non-mirror-aware) Framebuffer dispatch. Lines/Circles
+  // (editorTools/lineCircleTools.ts) regenerate their own mirrored
+  // geometry and dispatch the fully-merged pixel set through this to
+  // avoid being mirrored a second time by the auto-mirroring wrapper --
+  // see lineCircleTools.ts's module doc comment for why per-pixel mirror
+  // expansion isn't sufficient for kaleidoscope8's diagonal positions.
+  RawFramebuffer: framebuf.PropsFromDispatch;
   Toolbar: toolbar.PropsFromDispatch;
 }
 
@@ -447,15 +464,22 @@ export class FramebufferView extends Component<
     return this.props.c16PaintBlink ? (hueLum | 0x80) : hueLum;
   }
 
-  setBlankChar = (clickLoc: Coord2) => {
+  // All four of setBlankChar/setTransparentChar/setChar/setRvsChar accept
+  // an optional `framebufferOverride`, defaulting to the normal
+  // auto-mirroring `this.props.Framebuffer`. paintLineForCurrentTool's
+  // Link-Line commit passes `this.props.RawFramebuffer` instead when
+  // regenerating its own per-mirror-position lines -- see that method's
+  // doc comment for why.
+  setBlankChar = (clickLoc: Coord2, framebufferOverride?: framebuf.PropsFromDispatch) => {
     const { undoId } = this.props;
     const params = {
       ...clickLoc,
     };
     const vdcExtras = this.vdcAttrPayload();
     const paintColor = this.currentPaintColor();
+    const fb = framebufferOverride ?? this.props.Framebuffer;
     if (this.props.selectedTool === Tool.Draw) {
-      this.props.Framebuffer.setPixel(
+      fb.setPixel(
         {
           ...params,
           ...vdcExtras,
@@ -465,7 +489,7 @@ export class FramebufferView extends Component<
         undoId
       );
     } else if (this.props.selectedTool === Tool.Colorize) {
-      this.props.Framebuffer.setPixel(
+      fb.setPixel(
         {
           ...params,
           ...vdcExtras,
@@ -474,7 +498,7 @@ export class FramebufferView extends Component<
         undoId
       );
     } else if (this.props.selectedTool === Tool.CharDraw) {
-      this.props.Framebuffer.setPixel(
+      fb.setPixel(
         {
           ...params,
           ...vdcExtras,
@@ -486,24 +510,25 @@ export class FramebufferView extends Component<
       console.error("shouldn't get here");
     }
   };
-  setTransparentChar = (clickLoc: Coord2) => {
+  setTransparentChar = (clickLoc: Coord2, framebufferOverride?: framebuf.PropsFromDispatch) => {
     const { undoId } = this.props;
     const params = { ...clickLoc };
     const vdcExtras = this.vdcAttrPayload();
     const transparentCode = this.transparentScreencode();
     const paintColor = this.currentPaintColor();
+    const fb = framebufferOverride ?? this.props.Framebuffer;
     if (this.props.selectedTool === Tool.Draw) {
-      this.props.Framebuffer.setPixel(
+      fb.setPixel(
         { ...params, ...vdcExtras, color: paintColor, screencode: transparentCode },
         undoId
       );
     } else if (this.props.selectedTool === Tool.Colorize) {
-      this.props.Framebuffer.setPixel(
+      fb.setPixel(
         { ...params, ...vdcExtras, color: paintColor },
         undoId
       );
     } else if (this.props.selectedTool === Tool.CharDraw) {
-      this.props.Framebuffer.setPixel(
+      fb.setPixel(
         { ...params, ...vdcExtras, screencode: transparentCode },
         undoId
       );
@@ -512,15 +537,16 @@ export class FramebufferView extends Component<
     }
   };
 
-  setChar = (clickLoc: Coord2) => {
+  setChar = (clickLoc: Coord2, framebufferOverride?: framebuf.PropsFromDispatch) => {
     const { undoId } = this.props;
     const params = {
       ...clickLoc,
     };
     const vdcExtras = this.vdcAttrPayload();
     const paintColor = this.currentPaintColor();
+    const fb = framebufferOverride ?? this.props.Framebuffer;
     if (this.props.selectedTool === Tool.Draw) {
-      this.props.Framebuffer.setPixel(
+      fb.setPixel(
         {
           ...params,
           ...vdcExtras,
@@ -530,7 +556,7 @@ export class FramebufferView extends Component<
         undoId
       );
     } else if (this.props.selectedTool === Tool.Colorize) {
-      this.props.Framebuffer.setPixel(
+      fb.setPixel(
         {
           ...params,
           ...vdcExtras,
@@ -539,7 +565,7 @@ export class FramebufferView extends Component<
         undoId
       );
     } else if (this.props.selectedTool === Tool.CharDraw) {
-      this.props.Framebuffer.setPixel(
+      fb.setPixel(
         {
           ...params,
           ...vdcExtras,
@@ -552,7 +578,7 @@ export class FramebufferView extends Component<
     }
   };
 
-  setRvsChar = (clickLoc: Coord2) => {
+  setRvsChar = (clickLoc: Coord2, framebufferOverride?: framebuf.PropsFromDispatch) => {
     const { row, col } = clickLoc;
     if (row < 0 || row >= this.props.framebufHeight ||
         col < 0 || col >= this.props.framebufWidth) {
@@ -573,11 +599,12 @@ export class FramebufferView extends Component<
         cell.code === VDC_TRANSPARENT_SCREENCODE
       );
     if (isTransparentCell) return;
+    const fb = framebufferOverride ?? this.props.Framebuffer;
     if (isVdc) {
       // VDC: toggle the REVERSE attribute bit on this cell only.  Every
       // other field (code / colour / ALT / UNDERLINE / BLINK) is
       // preserved — this is the correct hardware semantic.
-      this.props.Framebuffer.toggleVdcAttr(
+      fb.toggleVdcAttr(
         { row, col, mask: 0x40 /* VDC_ATTR_REVERSE */ },
         this.props.undoId,
       );
@@ -586,7 +613,7 @@ export class FramebufferView extends Component<
     // Non-VDC fonts: original behaviour — toggle bit 7 of the screencode
     // (PETSCII reverse).  Only meaningful for codes 0–255.
     if (cell.code >= 256) return;
-    this.props.Framebuffer.setPixel(
+    fb.setPixel(
       {
         ...clickLoc,
         screencode: cell.code ^ 0x80,
@@ -856,8 +883,23 @@ export class FramebufferView extends Component<
     this.prevDragPos = coord;
   };
 
-  fadeApply = (coord: Coord2) => {
-    fadeApplyImpl(this, coord);
+  // See setBlankChar/etc.'s comment above -- optional framebufferOverride
+  // for the same Link-Line multi-position reason. Builds a minimal shadow
+  // context (rather than spreading the whole component instance) that
+  // shares the *same* `fadeTouchedCells` Set reference, so the
+  // already-touched-this-gesture dedup still works correctly across
+  // repeated calls within one paintLineForCurrentTool invocation.
+  fadeApply = (coord: Coord2, framebufferOverride?: framebuf.PropsFromDispatch) => {
+    fadeApplyImpl(
+      framebufferOverride
+        ? {
+            props: { ...this.props, Framebuffer: framebufferOverride },
+            rightButton: this.rightButton,
+            fadeTouchedCells: this.fadeTouchedCells,
+          }
+        : this,
+      coord,
+    );
   };
 
   /** Deterministic pseudo-random value in [0, 1) for a given cell, seeded by
@@ -1305,6 +1347,79 @@ export class FramebufferView extends Component<
     return pixels;
   };
 
+  /** Renders a `BrushOverlay` content preview (a captured Brush being
+   *  placed, or a live-generated preview brush for Boxes/Textures/
+   *  FadeLighten box-select modes), expanded to one overlay per Mirror
+   *  Draw position so the kaleidoscope effect is visible before the stamp
+   *  is committed -- mirrors `mirrorDrawDispatch.ts`'s `setBrush` handler
+   *  exactly, via `mirrorBrushForPreview`. `charPos` uses `BrushOverlay`'s
+   *  own "center" convention (see `computeBrushDstPos`). A no-op pass-
+   *  through (single overlay) when Mirror Draw is off. */
+  renderMirroredBrushOverlay = (charPos: Coord2, brush: Brush, backgroundColor: string) => {
+    const entries = mirrorBrushForPreview(
+      charPos, brush, this.props.framebufWidth, this.props.framebufHeight,
+      this.props.mirrorDraw, this.props.font,
+    );
+    return (
+      <Fragment>
+        {entries.map((entry, i) => (
+          <BrushOverlay
+            key={i}
+            charPos={entry.charPos}
+            framebufWidth={this.props.framebufWidth}
+            framebufHeight={this.props.framebufHeight}
+            backgroundColor={backgroundColor}
+            colorPalette={this.props.colorPalette}
+            font={this.props.font}
+            brush={entry.brush}
+            borderOn={this.props.borderOn}
+            isVdc={this.props.charset === 'c128vdc'}
+          />
+        ))}
+      </Fragment>
+    );
+  };
+
+  /** Renders a `BrushSelectOverlay` destination-selection preview (the
+   *  in-progress Boxes/Textures box-mode drag-select region, before a
+   *  brush is generated for it), expanded to one outline per Mirror Draw
+   *  position via `mirrorRegionsForPreview`. A no-op pass-through (single
+   *  overlay) when Mirror Draw is off. */
+  renderMirroredBrushSelectOverlay = (charPos: Coord2, brushRegion: BrushRegion) => {
+    const regions = mirrorRegionsForPreview(
+      utils.sortRegion(brushRegion), this.props.framebufWidth, this.props.framebufHeight, this.props.mirrorDraw,
+    );
+    return (
+      <Fragment>
+        {regions.map((region, i) => (
+          <BrushSelectOverlay
+            key={i}
+            charPos={charPos}
+            framebufWidth={this.props.framebufWidth}
+            framebufHeight={this.props.framebufHeight}
+            brushRegion={region}
+            borderOn={this.props.borderOn}
+          />
+        ))}
+      </Fragment>
+    );
+  };
+
+  /** "Merge Line" mode (Lines/LinesDraw + Circles, chunky-pixel mode only)
+   *  lookup for the *preview* overlays, reading the live framebuf -- same
+   *  idea as lineCircleTools.ts's makeMergeLookup, which drives the actual
+   *  commit. Kept separate (rather than shared) since the commit helper
+   *  takes an explicit context object while this one is a plain instance
+   *  method closing over `this.props`. */
+  private makeChunkyMergeLookup(): ChunkyMergeLookup | undefined {
+    if (!this.props.lineDrawMergeMode) return undefined;
+    const { framebuf, framebufWidth, framebufHeight } = this.props;
+    return (row: number, col: number) => {
+      if (row < 0 || row >= framebufHeight || col < 0 || col >= framebufWidth) return undefined;
+      return framebuf[row]?.[col]?.code;
+    };
+  }
+
   /** Paint a straight line between two cells using the currently-selected
    *  paint tool's per-cell behavior.  Used by the Link-Line shift-drawing
    *  mode so shift+click → shift+click draws a tool-aware line segment.
@@ -1316,25 +1431,49 @@ export class FramebufferView extends Component<
    *
    *  `mode` controls the left/right-click behavior: 'paint' paints with the
    *  current char/color, 'blank' writes a space + current color, and
-   *  'transparent' writes the active transparency screencode + current color. */
+   *  'transparent' writes the active transparency screencode + current color.
+   *
+   *  Mirror Draw handling: the (anchor, hover) endpoints are transformed
+   *  through every mirror position (`mirrorCellEndpoints`) and the line is
+   *  re-walked fresh at each position's transformed endpoints, rather than
+   *  mirroring the single already-computed path cell-by-cell -- the latter
+   *  leaves gaps for `kaleidoscope8`'s diagonal positions (a non-uniform
+   *  proportional-scale transpose is not a bijection on individual
+   *  points), the same class of bug `lineCircleTools.ts`'s `lineDrawClick`/
+   *  `commitCircleDrag` fix for Lines/Circles -- see `mirrorCellEndpoints`'s
+   *  doc comment for the full rationale. Each per-cell paint call targets
+   *  `this.props.RawFramebuffer` (the un-mirrored dispatch) instead of the
+   *  normal auto-mirroring `this.props.Framebuffer`, since this method has
+   *  already expanded to every mirror position itself -- using the
+   *  auto-mirroring dispatch here would mirror an already-mirrored set a
+   *  second time. A no-op single-position loop when Mirror Draw is off. */
   paintLineForCurrentTool = (from: Coord2, to: Coord2, mode: 'paint' | 'blank' | 'transparent' = 'paint') => {
-    const { selectedTool } = this.props;
+    const { selectedTool, mirrorDraw, framebufWidth, framebufHeight, RawFramebuffer } = this.props;
+    const segments = mirrorCellEndpoints(from, to, framebufWidth, framebufHeight, mirrorDraw.mode);
     if (selectedTool === Tool.Draw || selectedTool === Tool.Colorize || selectedTool === Tool.CharDraw) {
       const painter =
         mode === 'transparent' ? this.setTransparentChar :
         mode === 'blank'       ? this.setBlankChar :
                                  this.setChar;
-      utils.drawLine(
-        (x, y) => painter({ row: y, col: x }),
-        from.col, from.row, to.col, to.row
-      );
+      for (const seg of segments) {
+        utils.drawLine(
+          (x, y) => painter({ row: y, col: x }, RawFramebuffer),
+          seg.from.col, seg.from.row, seg.to.col, seg.to.row
+        );
+      }
     } else if (selectedTool === Tool.RvsPen) {
       // RvsPen has no "erase" behavior; both buttons just toggle 0x80.
+      // Cleared once for the whole gesture (all positions share one Set --
+      // their coordinates never collide across distinct positions, except
+      // at an intentional mirror-line dedup, where a second toggle attempt
+      // would otherwise cancel the first).
       this.rvsTouchedCells.clear();
-      utils.drawLine(
-        (x, y) => this.setRvsChar({ row: y, col: x }),
-        from.col, from.row, to.col, to.row
-      );
+      for (const seg of segments) {
+        utils.drawLine(
+          (x, y) => this.setRvsChar({ row: y, col: x }, RawFramebuffer),
+          seg.from.col, seg.from.row, seg.to.col, seg.to.row
+        );
+      }
     } else if (selectedTool === Tool.FadeLighten && !this.props.fadeDrawMode) {
       // fadeApply reads this.rightButton to flip the fade direction, so mirror
       // the caller's right-click intent onto the instance var for the duration
@@ -1343,10 +1482,12 @@ export class FramebufferView extends Component<
       const prevRightButton = this.rightButton;
       this.rightButton = (mode !== 'paint');
       try {
-        utils.drawLine(
-          (x, y) => this.fadeApply({ row: y, col: x }),
-          from.col, from.row, to.col, to.row
-        );
+        for (const seg of segments) {
+          utils.drawLine(
+            (x, y) => this.fadeApply({ row: y, col: x }, RawFramebuffer),
+            seg.from.col, seg.from.row, seg.to.col, seg.to.row
+          );
+        }
       } finally {
         this.rightButton = prevRightButton;
       }
@@ -1992,18 +2133,10 @@ export class FramebufferView extends Component<
               framebuf: previewFb,
               brushRegion: { min: { row: 0, col: 0 }, max: { row: bh - 1, col: bw - 1 } },
             };
-            overlays = (
-              <BrushOverlay
-                charPos={{ row: cMin.row + Math.floor(bh / 2), col: cMin.col + Math.floor(bw / 2) }}
-                framebufWidth={this.props.framebufWidth}
-                framebufHeight={this.props.framebufHeight}
-                backgroundColor={backg}
-                colorPalette={this.props.colorPalette}
-                font={this.props.font}
-                brush={liveBrush}
-                borderOn={this.props.borderOn}
-                isVdc={this.props.charset === 'c128vdc'}
-              />
+            overlays = this.renderMirroredBrushOverlay(
+              { row: cMin.row + Math.floor(bh / 2), col: cMin.col + Math.floor(bw / 2) },
+              liveBrush,
+              backg,
             );
           }
         } else {
@@ -2024,11 +2157,23 @@ export class FramebufferView extends Component<
         colorHighlight = undefined;
         if (this.props.brushRegion !== null) {
           const { min, max } = utils.sortRegion(this.props.brushRegion);
-          let previewPixels: LinePixel[];
-          if (this.props.lineDrawChunkyMode) {
-            previewPixels = drawChunkyCircle(min.col, min.row, max.col, max.row);
-          } else {
-            previewPixels = drawCharCircle(min.col, min.row, max.col, max.row, this.props.curScreencode);
+          // Regenerate the ellipse fresh for each Mirror Draw position's
+          // transformed bounding box, rather than mirroring the already-
+          // rasterized perimeter pixel-by-pixel -- see
+          // mirrorBoundingBoxes's doc comment for why that avoids a
+          // dashed/gapped preview under kaleidoscope8's diagonal positions.
+          const boxes = mirrorBoundingBoxes(min, max, this.props.framebufWidth, this.props.framebufHeight, this.props.mirrorDraw.mode);
+          let previewPixels: LinePixel[] = [];
+          const mergeLookup = this.makeChunkyMergeLookup();
+          for (const box of boxes) {
+            if (this.props.lineDrawChunkyMode) {
+              previewPixels = previewPixels.concat(drawChunkyCircle(box.min.col, box.min.row, box.max.col, box.max.row, mergeLookup));
+            } else {
+              const screencode = shouldSubstituteGlyph(this.props.mirrorDraw.fidelity, box.transform)
+                ? findTransformedChar(this.props.font, this.props.curScreencode, box.transform)
+                : this.props.curScreencode;
+              previewPixels = previewPixels.concat(drawCharCircle(box.min.col, box.min.row, box.max.col, box.max.row, screencode));
+            }
           }
           overlays = (
             <LinePreviewOverlay
@@ -2078,29 +2223,13 @@ export class FramebufferView extends Component<
               framebuf: px,
               brushRegion: { min: { row: 0, col: 0 }, max: { row: bh - 1, col: bw - 1 } },
             };
-            overlays = (
-              <BrushOverlay
-                charPos={{ row: min.row + Math.floor(bh / 2), col: min.col + Math.floor(bw / 2) }}
-                framebufWidth={this.props.framebufWidth}
-                framebufHeight={this.props.framebufHeight}
-                backgroundColor={backg}
-                colorPalette={this.props.colorPalette}
-                font={this.props.font}
-                brush={liveBrush}
-                borderOn={this.props.borderOn}
-                isVdc={this.props.charset === 'c128vdc'}
-              />
+            overlays = this.renderMirroredBrushOverlay(
+              { row: min.row + Math.floor(bh / 2), col: min.col + Math.floor(bw / 2) },
+              liveBrush,
+              backg,
             );
           } else {
-            overlays = (
-              <BrushSelectOverlay
-                charPos={this.state.charPos}
-                framebufWidth={this.props.framebufWidth}
-                framebufHeight={this.props.framebufHeight}
-                brushRegion={this.props.brushRegion}
-                borderOn={this.props.borderOn}
-              />
-            );
+            overlays = this.renderMirroredBrushSelectOverlay(this.state.charPos, this.props.brushRegion);
           }
         } else {
           // No region yet — just show crosshair
@@ -2152,40 +2281,16 @@ export class FramebufferView extends Component<
                 framebuf: px,
                 brushRegion: { min: { row: 0, col: 0 }, max: { row: bh - 1, col: bw - 1 } },
               };
-              overlays = (
-                <BrushOverlay
-                  charPos={{ row: min.row + Math.floor(bh / 2), col: min.col + Math.floor(bw / 2) }}
-                  framebufWidth={this.props.framebufWidth}
-                  framebufHeight={this.props.framebufHeight}
-                  backgroundColor={backg}
-                  colorPalette={this.props.colorPalette}
-                  font={this.props.font}
-                  brush={liveBrush}
-                  borderOn={this.props.borderOn}
-                  isVdc={this.props.charset === 'c128vdc'}
-                />
+              overlays = this.renderMirroredBrushOverlay(
+                { row: min.row + Math.floor(bh / 2), col: min.col + Math.floor(bw / 2) },
+                liveBrush,
+                backg,
               );
             } else {
-              overlays = (
-                <BrushSelectOverlay
-                  charPos={this.state.charPos}
-                  framebufWidth={this.props.framebufWidth}
-                  framebufHeight={this.props.framebufHeight}
-                  brushRegion={this.props.brushRegion}
-                  borderOn={this.props.borderOn}
-                />
-              );
+              overlays = this.renderMirroredBrushSelectOverlay(this.state.charPos, this.props.brushRegion);
             }
           } else {
-            overlays = (
-              <BrushSelectOverlay
-                charPos={this.state.charPos}
-                framebufWidth={this.props.framebufWidth}
-                framebufHeight={this.props.framebufHeight}
-                brushRegion={this.props.brushRegion}
-                borderOn={this.props.borderOn}
-              />
-            );
+            overlays = this.renderMirroredBrushSelectOverlay(this.state.charPos, this.props.brushRegion);
           }
         } else {
           overlays = (
@@ -2211,19 +2316,7 @@ export class FramebufferView extends Component<
             />
           );
         } else if (this.props.brush !== null) {
-          overlays = (
-            <BrushOverlay
-              charPos={this.state.charPos}
-              framebufWidth={this.props.framebufWidth}
-              framebufHeight={this.props.framebufHeight}
-              backgroundColor={backg}
-              colorPalette={this.props.colorPalette}
-              font={this.props.font}
-              brush={this.props.brush}
-              borderOn={this.props.borderOn}
-              isVdc={this.props.charset === 'c128vdc'}
-            />
-          );
+          overlays = this.renderMirroredBrushOverlay(this.state.charPos, this.props.brush, backg);
         } else {
           overlays = (
             <BrushSelectOverlay
@@ -2316,22 +2409,35 @@ export class FramebufferView extends Component<
           const last = points[points.length - 1];
           const lastSub = this.lineDrawSubPixels[this.lineDrawSubPixels.length - 1] || { subCol: 0, subRow: 0 };
           const hoverPos = this.state.charPos;
-          let previewPixels: LinePixel[];
+          // Regenerate the line fresh for each Mirror Draw position's
+          // transformed endpoints, rather than mirroring the already-
+          // rasterized segment cell-by-cell -- see mirrorCellEndpoints's
+          // doc comment for why that avoids a dashed/gapped preview under
+          // kaleidoscope8's diagonal positions.
+          let previewPixels: LinePixel[] = [];
           if (this.props.lineDrawChunkyMode) {
-            previewPixels = drawChunkyLine(
-              last.col, last.row, hoverPos.col, hoverPos.row,
-              lastSub.subCol, lastSub.subRow,
-              this.lineDrawHoverSubCol, this.lineDrawHoverSubRow
-            );
+            const hoverSub = { subCol: this.lineDrawHoverSubCol, subRow: this.lineDrawHoverSubRow };
+            const segments = mirrorSubPixelEndpoints(last, lastSub, hoverPos, hoverSub, this.props.framebufWidth, this.props.framebufHeight, this.props.mirrorDraw.mode);
+            const mergeLookup = this.makeChunkyMergeLookup();
+            for (const seg of segments) {
+              previewPixels = previewPixels.concat(drawChunkyLine(
+                seg.from.col, seg.from.row, seg.to.col, seg.to.row,
+                seg.fromSub.subCol, seg.fromSub.subRow, seg.toSub.subCol, seg.toSub.subRow,
+                mergeLookup,
+              ));
+            }
           } else {
-            previewPixels = drawCharLine(
-              last.col, last.row, hoverPos.col, hoverPos.row,
-              this.props.curScreencode
-            );
+            const segments = mirrorCellEndpoints(last, hoverPos, this.props.framebufWidth, this.props.framebufHeight, this.props.mirrorDraw.mode);
+            for (const seg of segments) {
+              const screencode = shouldSubstituteGlyph(this.props.mirrorDraw.fidelity, seg.transform)
+                ? findTransformedChar(this.props.font, this.props.curScreencode, seg.transform)
+                : this.props.curScreencode;
+              previewPixels = previewPixels.concat(drawCharLine(seg.from.col, seg.from.row, seg.to.col, seg.to.row, screencode));
+            }
           }
           overlays = (
             <LinePreviewOverlay
-              pixels={mirrorLinePixelsForPreview(previewPixels, this.props.framebufWidth, this.props.framebufHeight, this.props.mirrorDraw, this.props.font)}
+              pixels={previewPixels}
               font={this.props.font}
               colorPalette={this.props.colorPalette}
               textColor={this.currentPaintColor()}
@@ -2372,11 +2478,22 @@ export class FramebufferView extends Component<
       const anchor = this.linkLineAnchor;
       const hover = this.state.charPos;
       // Tool-aware preview: each cell shows the code+colour the active tool
-      // would commit there (see buildLinkLinePreviewPixels).
-      const previewPixels = this.buildLinkLinePreviewPixels(anchor, hover);
+      // would commit there (see buildLinkLinePreviewPixels). Regenerated
+      // fresh per Mirror Draw position from the *transformed anchor/hover
+      // endpoints* (rather than mirroring the single already-rasterized
+      // path cell-by-cell, which leaves gaps under kaleidoscope8's
+      // diagonal positions -- see mirrorCellEndpoints's doc comment) -- as
+      // a bonus this also makes Colorize/CharDraw/RvsPen/FadeLighten
+      // previews correctly read each mirrored *destination* cell's own
+      // content, instead of replaying the source path's computed values.
+      const segments = mirrorCellEndpoints(anchor, hover, this.props.framebufWidth, this.props.framebufHeight, this.props.mirrorDraw.mode);
+      let previewPixels: LinePixel[] = [];
+      for (const seg of segments) {
+        previewPixels = previewPixels.concat(this.buildLinkLinePreviewPixels(seg.from, seg.to));
+      }
       overlays = (
         <LinePreviewOverlay
-          pixels={mirrorLinePixelsForPreview(previewPixels, this.props.framebufWidth, this.props.framebufHeight, this.props.mirrorDraw, this.props.font)}
+          pixels={previewPixels}
           font={this.props.font}
           colorPalette={this.props.colorPalette}
           textColor={this.currentPaintColor()}
@@ -2393,36 +2510,61 @@ export class FramebufferView extends Component<
     if (selectedTool === Tool.Text) {
       screencodeHighlight = undefined;
       colorHighlight = undefined;
-      const { textCursorPos, textColor } = this.props;
+      const { textCursorPos, textColor, mirrorDraw } = this.props;
       let textCursorOverlay = null;
       if (textCursorPos !== null) {
         const color = utils.colorIndexToCssRgb(
           this.props.colorPalette,
           textColor
         );
+        // Mirror Draw: ghost the blinking text cursor at every mirrored
+        // position too -- typing at the real cursor mirrors via the
+        // dispatch-layer setPixel wrapper (mirrorDrawDispatch.ts) already,
+        // but nothing previously showed *where* those mirrored keystrokes
+        // would land.
+        const cursorPositions = mirrorDraw.mode === 'off'
+          ? [textCursorPos]
+          : computeMirroredCoords(textCursorPos, this.props.framebufWidth, this.props.framebufHeight, mirrorDraw.mode);
         textCursorOverlay = (
-          <TextCursorOverlay
-            framebufWidth={this.props.framebufWidth}
-            framebufHeight={this.props.framebufHeight}
-            charPos={textCursorPos}
-            fillColor={color}
-            opacity={0.5}
-            borderOn={this.props.borderOn}
-          />
+          <Fragment>
+            {cursorPositions.map((pos) => (
+              <TextCursorOverlay
+                key={`${pos.row},${pos.col}`}
+                framebufWidth={this.props.framebufWidth}
+                framebufHeight={this.props.framebufHeight}
+                charPos={pos}
+                fillColor={color}
+                opacity={0.5}
+                borderOn={this.props.borderOn}
+              />
+            ))}
+          </Fragment>
+        );
+      }
+      let hoverOverlay = null;
+      if (this.state.isActive) {
+        const hoverPositions = mirrorDraw.mode === 'off'
+          ? [this.state.charPos]
+          : computeMirroredCoords(this.state.charPos, this.props.framebufWidth, this.props.framebufHeight, mirrorDraw.mode);
+        hoverOverlay = (
+          <Fragment>
+            {hoverPositions.map((pos) => (
+              <CharPosOverlay
+                key={`${pos.row},${pos.col}`}
+                framebufWidth={this.props.framebufWidth}
+                framebufHeight={this.props.framebufHeight}
+                charPos={pos}
+                opacity={0.5}
+                borderOn={this.props.borderOn}
+              />
+            ))}
+          </Fragment>
         );
       }
       overlays = (
         <Fragment>
           {textCursorOverlay}
-          {this.state.isActive ? (
-            <CharPosOverlay
-              framebufWidth={this.props.framebufWidth}
-              framebufHeight={this.props.framebufHeight}
-              charPos={this.state.charPos}
-              opacity={0.5}
-              borderOn={this.props.borderOn}
-            />
-          ) : null}
+          {hoverOverlay}
         </Fragment>
       );
     }
@@ -2466,7 +2608,7 @@ export class FramebufferView extends Component<
         charPreviewOverlay = (
           <Fragment>
             {mirrorPositions.map(({ coord, transform }) => {
-              const screencodeForPos = mirrorDraw.fidelity === 'visualMirror'
+              const screencodeForPos = shouldSubstituteGlyph(mirrorDraw.fidelity, transform)
                 ? findTransformedChar(this.props.font, previewScreencode, transform)
                 : previewScreencode;
               return (
@@ -2787,6 +2929,7 @@ const FramebufferCont = connect(
       pinchZoomSensitivity: getSettingsPinchZoomSensitivity(state),
       lineDrawActive: state.toolbar.lineDrawActive,
       lineDrawChunkyMode: state.toolbar.lineDrawChunkyMode,
+      lineDrawMergeMode: state.toolbar.lineDrawMergeMode,
       lineDrawPoints: state.toolbar.lineDrawPoints,
       guideLayerDragOffset: state.toolbar.guideLayerDragOffset,
       showTransparency: getSettingsShowTransparency(state),
@@ -2799,6 +2942,7 @@ const FramebufferCont = connect(
   (dispatch) => {
     return {
       Framebuffer: createMirrorAwareFramebufferDispatch(dispatch),
+      RawFramebuffer: Framebuffer.bindDispatch(dispatch),
       Toolbar: Toolbar.bindDispatch(dispatch),
     };
   },

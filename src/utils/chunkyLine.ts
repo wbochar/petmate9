@@ -68,6 +68,36 @@ export const CHUNKY_QUAD_MAP: number[] = [
   0xA0,  // 15 = 1111 - full block
 ];
 
+// Reverse of CHUNKY_QUAD_MAP: screencode -> quadrant bitmask. Built once at
+// module load; every entry in CHUNKY_QUAD_MAP is a distinct screencode, so
+// this is a well-defined 1:1 inverse.
+const CHUNKY_CODE_TO_QUAD: Map<number, number> = new Map(
+  CHUNKY_QUAD_MAP.map((code, bits) => [code, bits]),
+);
+
+/** Decodes a screencode's quadrant bitmask (TL=8/TR=4/BL=2/BR=1), for
+ *  "Merge Line" mode: when drawing over a cell that already holds a chunky
+ *  quadrant-block character (from an earlier, separate stroke), the new
+ *  stroke's own quadrant bits are OR'd with the existing cell's decoded
+ *  bits before re-encoding via CHUNKY_QUAD_MAP -- so two strokes crossing
+ *  at a cell (e.g. a "\\" and a "/" diagonal) combine into the union of
+ *  their quadrants (here, a full block) instead of the second stroke
+ *  silently overwriting the first's quadrants. Returns `null` for any
+ *  screencode that isn't one of the 16 chunky quadrant-block characters
+ *  (merging only makes sense between two chunky cells). */
+export function chunkyQuadBitsForCode(code: number): number | null {
+  const bits = CHUNKY_CODE_TO_QUAD.get(code);
+  return bits === undefined ? null : bits;
+}
+
+/** Looks up the pre-existing screencode at a cell (e.g. from the live
+ *  framebuf), for "Merge Line" mode. Returns `undefined` to mean "no
+ *  existing code to merge with" -- either because the cell is out of
+ *  bounds, or because the caller doesn't want merging at all (an absent
+ *  callback entirely skips the merge step, equivalent to today's
+ *  behaviour). */
+export type ChunkyMergeLookup = (row: number, col: number) => number | undefined;
+
 /**
  * Draw a line in chunky-pixel (2×2 block) space.
  *
@@ -87,6 +117,7 @@ export function drawChunkyLine(
   x1: number, y1: number,
   startQuadCol: number, startQuadRow: number,
   endQuadCol: number, endQuadRow: number,
+  getExistingCode?: ChunkyMergeLookup,
 ): LinePixel[] {
   // Convert cell coords + quadrant to sub-pixel coords
   const sx0 = x0 * 2 + startQuadCol;
@@ -120,13 +151,36 @@ export function drawChunkyLine(
     if (e2 < dx)  { err += dx; cy += stepY; }
   }
 
-  // Convert to LinePixel array via CHUNKY_QUAD_MAP
+  // Convert to LinePixel array via CHUNKY_QUAD_MAP, merging in each
+  // existing cell's own quadrant bits first when "Merge Line" mode
+  // (getExistingCode) is active -- see chunkyQuadBitsForCode's doc comment.
   const result: LinePixel[] = [];
   cellBits.forEach((bits, key) => {
     const [c, r] = key.split(',').map(Number);
-    result.push({ col: c, row: r, code: CHUNKY_QUAD_MAP[bits] });
+    const mergedBits = mergeExistingQuadBits(bits, c, r, getExistingCode);
+    result.push({ col: c, row: r, code: CHUNKY_QUAD_MAP[mergedBits] });
   });
   return result;
+}
+
+/** Shared by drawChunkyLine/drawChunkyCircle: OR a cell's freshly-computed
+ *  quadrant bits with its pre-existing screencode's decoded quadrant bits
+ *  (if any, and if that existing screencode is itself a recognized chunky
+ *  quadrant-block character), for "Merge Line" mode. A no-op (returns
+ *  `bits` unchanged) when `getExistingCode` is absent, the cell is out of
+ *  bounds, or the existing cell isn't a chunky character. */
+function mergeExistingQuadBits(
+  bits: number,
+  col: number,
+  row: number,
+  getExistingCode?: ChunkyMergeLookup,
+): number {
+  if (!getExistingCode) return bits;
+  const existingCode = getExistingCode(row, col);
+  if (existingCode === undefined) return bits;
+  const existingBits = chunkyQuadBitsForCode(existingCode);
+  if (existingBits === null) return bits;
+  return bits | existingBits;
 }
 
 /**
@@ -165,6 +219,7 @@ export function drawCharLine(
 export function drawChunkyCircle(
   x0: number, y0: number,
   x1: number, y1: number,
+  getExistingCode?: ChunkyMergeLookup,
 ): LinePixel[] {
   const minCol = Math.min(x0, x1);
   const maxCol = Math.max(x0, x1);
@@ -210,7 +265,8 @@ export function drawChunkyCircle(
   const result: LinePixel[] = [];
   cellBits.forEach((bits, key) => {
     const [c, r] = key.split(',').map(Number);
-    result.push({ col: c, row: r, code: CHUNKY_QUAD_MAP[bits] });
+    const mergedBits = mergeExistingQuadBits(bits, c, r, getExistingCode);
+    result.push({ col: c, row: r, code: CHUNKY_QUAD_MAP[mergedBits] });
   });
   return result;
 }

@@ -15,6 +15,9 @@ import {
   mirrorBrushDestRegion,
   reorderBrushPixels,
   mirrorLinePixelsForPreview,
+  mirrorBrushForPreview,
+  mirrorRegionsForPreview,
+  shouldSubstituteGlyph,
 } from './mirrorDraw';
 import { Coord2, Font, Brush, MirrorDrawSettings } from '../redux/types';
 
@@ -167,6 +170,23 @@ describe('computeMirroredCoords', () => {
   });
 });
 
+describe('shouldSubstituteGlyph', () => {
+  it('is true for visualMirror fidelity, regardless of rotation', () => {
+    expect(shouldSubstituteGlyph('visualMirror', { mirror: 0, rotate: 0 })).toBe(true);
+    expect(shouldSubstituteGlyph('visualMirror', { mirror: 1, rotate: 90 })).toBe(true);
+  });
+
+  it('is false for copy fidelity on pure mirror positions (rotate === 0)', () => {
+    expect(shouldSubstituteGlyph('copy', { mirror: 0, rotate: 0 })).toBe(false);
+    expect(shouldSubstituteGlyph('copy', { mirror: 3, rotate: 0 })).toBe(false);
+  });
+
+  it('is true for copy fidelity whenever rotate is non-zero (kaleidoscope8 diagonal positions) -- a 90/270 rotation is a geometric requirement, not a style choice', () => {
+    expect(shouldSubstituteGlyph('copy', { mirror: 0, rotate: 90 })).toBe(true);
+    expect(shouldSubstituteGlyph('copy', { mirror: 1, rotate: 270 })).toBe(true);
+  });
+});
+
 describe('computeMirroredPositions', () => {
   it('pairs each coordinate with its originating transform', () => {
     const result = computeMirroredPositions({ row: 5, col: 3 }, 40, 25, 'horizontal');
@@ -275,5 +295,121 @@ describe('reorderBrushPixels', () => {
     expect(result.framebuf[0][1].code).toBe(4);
     expect(result.framebuf[1][0].code).toBe(1);
     expect(result.framebuf[1][1].code).toBe(3);
+  });
+});
+
+describe('mirrorBrushForPreview', () => {
+  const W = 40, H = 25;
+  const font = makeTrivialFont();
+
+  function make2x2Brush(): Brush {
+    return {
+      framebuf: [
+        [{ code: 1, color: 1 }, { code: 2, color: 2 }],
+        [{ code: 3, color: 3 }, { code: 4, color: 4 }],
+      ],
+      brushRegion: { min: { row: 0, col: 0 }, max: { row: 1, col: 1 } },
+    };
+  }
+
+  it('returns the brush/charPos unchanged (same reference) when mode is off', () => {
+    const brush = make2x2Brush();
+    const charPos: Coord2 = { row: 3, col: 5 };
+    const OFF: MirrorDrawSettings = { mode: 'off', fidelity: 'copy', stampOrientation: 'translate' };
+    const entries = mirrorBrushForPreview(charPos, brush, W, H, OFF, font);
+    expect(entries).toEqual([{ charPos, brush }]);
+    expect(entries[0].brush).toBe(brush);
+  });
+
+  it("'translate' orientation repositions the brush without reordering its pixels", () => {
+    // 4x3 brush, centered so its top-left anchor is (row:2, col:3) --
+    // matches the mirrorBrushDestRegion 'pure horizontal flip' test above
+    // (dest mirrors to col 33).
+    const brush: Brush = {
+      framebuf: Array.from({ length: 3 }, () => Array.from({ length: 4 }, () => ({ code: 7, color: 1 }))),
+      brushRegion: { min: { row: 0, col: 0 }, max: { row: 2, col: 3 } },
+    };
+    const charPos: Coord2 = { row: 3, col: 5 }; // -> destPos {row:2, col:3}
+    const mirrorDraw: MirrorDrawSettings = { mode: 'horizontal', fidelity: 'copy', stampOrientation: 'translate' };
+    const entries = mirrorBrushForPreview(charPos, brush, W, H, mirrorDraw, font);
+    expect(entries).toHaveLength(2);
+    expect(entries[0]).toEqual({ charPos, brush });
+    expect(entries[1].charPos).toEqual({ row: 3, col: 35 }); // destPos col 33 + floor(4/2)
+    expect(entries[1].brush).toBe(brush); // translate never reorders pixels
+  });
+
+  it("'flip' orientation reorders the mirrored brush's pixels to match its position", () => {
+    const brush = make2x2Brush();
+    const charPos: Coord2 = { row: 3, col: 4 }; // -> destPos {row:2, col:3}
+    const mirrorDraw: MirrorDrawSettings = { mode: 'horizontal', fidelity: 'copy', stampOrientation: 'flip' };
+    const entries = mirrorBrushForPreview(charPos, brush, W, H, mirrorDraw, font);
+    expect(entries).toHaveLength(2);
+    expect(entries[0]).toEqual({ charPos, brush });
+    // destPos {row:2,col:3} mirrored (flipX, mirrorIndex(3,40)=36, mirrorIndex(4,40)=35)
+    // -> anchor {row:2, col:35} -> center charPos {row:3, col:36}.
+    expect(entries[1].charPos).toEqual({ row: 3, col: 36 });
+    // Columns reversed within each row (mirror=1, rotate=0), same mapping
+    // as the reorderBrushPixels 'horizontal flip' test above.
+    expect(entries[1].brush.framebuf[0][0].code).toBe(2);
+    expect(entries[1].brush.framebuf[0][1].code).toBe(1);
+    expect(entries[1].brush.framebuf[1][0].code).toBe(4);
+    expect(entries[1].brush.framebuf[1][1].code).toBe(3);
+  });
+
+  it("kaleidoscope8 skips diagonal positions when stampOrientation is 'translate'", () => {
+    const brush = make2x2Brush();
+    const charPos: Coord2 = { row: 3, col: 4 };
+    const mirrorDraw: MirrorDrawSettings = { mode: 'kaleidoscope8', fidelity: 'copy', stampOrientation: 'translate' };
+    const entries = mirrorBrushForPreview(charPos, brush, W, H, mirrorDraw, font);
+    // Only the 4 non-diagonal (quadrant) positions survive.
+    expect(entries).toHaveLength(4);
+  });
+
+  it("kaleidoscope8 includes diagonal positions when stampOrientation is 'flip'", () => {
+    const brush = make2x2Brush();
+    // A near-corner charPos (used by the other kaleidoscope8 cases above)
+    // happens to make the proportional-transpose diag anchor coincide with
+    // the identity anchor, which is a legitimate same-position dedup, not a
+    // bug -- use a more central charPos here so all 8 mirrored anchors are
+    // genuinely distinct, to assert the full fan-out count.
+    const charPos: Coord2 = { row: 11, col: 16 };
+    const mirrorDraw: MirrorDrawSettings = { mode: 'kaleidoscope8', fidelity: 'copy', stampOrientation: 'flip' };
+    const entries = mirrorBrushForPreview(charPos, brush, W, H, mirrorDraw, font);
+    expect(entries).toHaveLength(8);
+  });
+});
+
+describe('mirrorRegionsForPreview', () => {
+  const W = 40, H = 25;
+
+  it('returns the region unchanged when mode is off', () => {
+    const region = { min: { row: 2, col: 3 }, max: { row: 4, col: 6 } };
+    const OFF: MirrorDrawSettings = { mode: 'off', fidelity: 'copy', stampOrientation: 'translate' };
+    expect(mirrorRegionsForPreview(region, W, H, OFF)).toEqual([region]);
+  });
+
+  it('mirrors a selection rectangle under a pure horizontal flip, preserving its dimensions', () => {
+    const region = { min: { row: 2, col: 3 }, max: { row: 4, col: 6 } }; // width 4, height 3
+    const mirrorDraw: MirrorDrawSettings = { mode: 'horizontal', fidelity: 'copy', stampOrientation: 'translate' };
+    const result = mirrorRegionsForPreview(region, W, H, mirrorDraw);
+    expect(result).toEqual([
+      region,
+      { min: { row: 2, col: 33 }, max: { row: 4, col: 36 } },
+    ]);
+  });
+
+  it("kaleidoscope8 skips diagonal positions when stampOrientation is 'translate'", () => {
+    const region = { min: { row: 2, col: 3 }, max: { row: 3, col: 4 } };
+    const mirrorDraw: MirrorDrawSettings = { mode: 'kaleidoscope8', fidelity: 'copy', stampOrientation: 'translate' };
+    expect(mirrorRegionsForPreview(region, W, H, mirrorDraw)).toHaveLength(4);
+  });
+
+  it("kaleidoscope8 includes diagonal positions (with width/height swapped) when stampOrientation is 'flip'", () => {
+    const region = { min: { row: 2, col: 3 }, max: { row: 3, col: 6 } }; // width 4, height 2
+    const mirrorDraw: MirrorDrawSettings = { mode: 'kaleidoscope8', fidelity: 'copy', stampOrientation: 'flip' };
+    const result = mirrorRegionsForPreview(region, W, H, mirrorDraw);
+    expect(result).toHaveLength(8);
+    const diagEntry = result.find((r) => (r.max.col - r.min.col + 1) === 2 && (r.max.row - r.min.row + 1) === 4);
+    expect(diagEntry).toBeDefined();
   });
 });

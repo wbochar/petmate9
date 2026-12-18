@@ -502,6 +502,9 @@ export interface Toolbar {
   guideLayerDragOffset: { dx: number; dy: number } | null;
 
   lineDrawChunkyMode: boolean;
+  /** "Merge Line" mode -- see toolbarSlices/lineDrawSlice.ts's
+   *  setLineDrawMergeMode doc comment. */
+  lineDrawMergeMode: boolean;
   lineDrawPoints: Coord2[];
   lineDrawActive: boolean;
 

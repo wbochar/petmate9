@@ -20,6 +20,7 @@ const checkboxRow: React.CSSProperties = {
 
 interface LineDrawPanelStateProps {
   lineDrawChunkyMode: boolean;
+  lineDrawMergeMode: boolean;
   lineDrawActive: boolean;
 }
 
@@ -31,12 +32,17 @@ type LineDrawPanelProps = LineDrawPanelStateProps & LineDrawPanelDispatchProps;
 
 function LineDrawPanel({
   lineDrawChunkyMode,
+  lineDrawMergeMode,
   lineDrawActive,
   Toolbar: toolbarActions,
 }: LineDrawPanelProps) {
   const handleToggle = useCallback(() => {
     toolbarActions.setLineDrawChunkyMode(!lineDrawChunkyMode);
   }, [toolbarActions, lineDrawChunkyMode]);
+
+  const handleMergeToggle = useCallback(() => {
+    toolbarActions.setLineDrawMergeMode(!lineDrawMergeMode);
+  }, [toolbarActions, lineDrawMergeMode]);
 
   return (
     <div style={{ padding: '4px', display: 'flex', flexDirection: 'column', gap: '4px' }}>
@@ -48,6 +54,19 @@ function LineDrawPanel({
           style={{ accentColor: '#6af' }}
         />
         Chunky Pixel Mode
+      </label>
+      <label
+        style={{ ...checkboxRow, opacity: lineDrawChunkyMode ? 1 : 0.5 }}
+        title={lineDrawChunkyMode ? undefined : 'Only applies in Chunky Pixel Mode'}
+      >
+        <input
+          type="checkbox"
+          checked={lineDrawMergeMode}
+          disabled={!lineDrawChunkyMode}
+          onChange={handleMergeToggle}
+          style={{ accentColor: '#6af' }}
+        />
+        Merge Line
       </label>
       <div style={{ fontSize: '9px', color: 'var(--panel-hint-color)', lineHeight: '1.3' }}>
         {lineDrawActive
@@ -61,6 +80,7 @@ function LineDrawPanel({
 export default connect(
   (state: RootState) => ({
     lineDrawChunkyMode: state.toolbar.lineDrawChunkyMode,
+    lineDrawMergeMode: state.toolbar.lineDrawMergeMode,
     lineDrawActive: state.toolbar.lineDrawActive,
   }),
   (dispatch: any) => ({

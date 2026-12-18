@@ -26,6 +26,7 @@ import {
   getMirrorPositions,
   mirrorBrushDestRegion,
   reorderBrushPixels,
+  shouldSubstituteGlyph,
 } from '../../utils/mirrorDraw';
 
 export function createMirrorAwareFramebufferDispatch(dispatch: any) {
@@ -51,7 +52,7 @@ export function createMirrorAwareFramebufferDispatch(dispatch: any) {
         const { font } = selectors.getFramebufFont(state, fb);
         const cells: SetCharParams[] = positions.map(({ coord, transform }) => {
           const cell: SetCharParams = { ...data, row: coord.row, col: coord.col };
-          if (mirrorDraw.fidelity === 'visualMirror' && data.screencode !== undefined) {
+          if (data.screencode !== undefined && shouldSubstituteGlyph(mirrorDraw.fidelity, transform)) {
             cell.screencode = findTransformedChar(font, data.screencode, transform);
           }
           return cell;
@@ -81,7 +82,7 @@ export function createMirrorAwareFramebufferDispatch(dispatch: any) {
           const positions = computeMirroredPositions({ row: data.row, col: data.col }, fb.width, fb.height, mirrorDraw.mode);
           for (const { coord, transform } of positions) {
             const cell: SetCharParams = { ...data, row: coord.row, col: coord.col };
-            if (mirrorDraw.fidelity === 'visualMirror' && data.screencode !== undefined) {
+            if (data.screencode !== undefined && shouldSubstituteGlyph(mirrorDraw.fidelity, transform)) {
               cell.screencode = findTransformedChar(font, data.screencode, transform);
             }
             expanded.push(cell);
@@ -142,7 +143,7 @@ export function createMirrorAwareFramebufferDispatch(dispatch: any) {
           if (seenAnchors.has(key)) continue; // first occurrence wins (identity position is always first)
           seenAnchors.add(key);
           const brushForStamp = (pos.flipX || pos.flipY || pos.diag) && mirrorDraw.stampOrientation === 'flip'
-            ? reorderBrushPixels(brush, pos.transform, font, mirrorDraw.fidelity === 'visualMirror')
+            ? reorderBrushPixels(brush, pos.transform, font, shouldSubstituteGlyph(mirrorDraw.fidelity, pos.transform))
             : brush;
           innerDispatch(Framebuffer.actions.setBrush({ ...data, row: destPos.row, col: destPos.col, brush: brushForStamp }, undoId, framebufIndex));
         }

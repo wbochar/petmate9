@@ -123,6 +123,24 @@ describe('createMirrorAwareFramebufferDispatch: setPixel', () => {
       expect(cell.screencode).toBeUndefined();
     }
   });
+
+  it("kaleidoscope8 + copy fidelity still substitutes the glyph for diagonal (rotate != 0) positions -- a 90/270 rotation of an un-transformed directional glyph (e.g. chunky-line quadrant blocks) is geometrically wrong, not just a fidelity choice", () => {
+    const state = makeState({ mode: 'kaleidoscope8', fidelity: 'copy', stampOrientation: 'translate' });
+    const { dispatch, recorded } = makeDispatchHarness(() => state);
+    const fb = createMirrorAwareFramebufferDispatch(dispatch);
+    // (row:3, col:7) on a 40x25 canvas produces 8 distinct mirrored
+    // positions with no dedup collisions (see computeMirroredCoords's
+    // 'kaleidoscope8 produces a generic point' test in mirrorDraw.test.ts).
+    fb.setPixel({ row: 3, col: 7, screencode: 65, color: 2 }, 7, 0);
+    const cells = recorded[0].data;
+    expect(cells).toHaveLength(8);
+    // The 4 pure-mirror (rotate === 0) positions keep the literal code --
+    // 'copy' fidelity is honoured for these.
+    expect(cells.slice(0, 4).every((c: any) => c.screencode === 65)).toBe(true);
+    // The 4 diagonal (rotate !== 0) positions are substituted regardless of
+    // 'copy' fidelity (mocked findTransformedChar: code + 1000).
+    expect(cells.slice(4).every((c: any) => c.screencode === 1065)).toBe(true);
+  });
 });
 
 describe('createMirrorAwareFramebufferDispatch: setPixels (bulk)', () => {
@@ -239,5 +257,30 @@ describe('createMirrorAwareFramebufferDispatch: setBrush', () => {
     // Only the 4 quadrant (non-diagonal) positions should stamp; the 4
     // diagonal positions have no coherent un-reoriented rectangle mapping.
     expect(recorded).toHaveLength(4);
+  });
+
+  it('kaleidoscope8 + flip + copy fidelity still substitutes glyphs for diagonal positions (rotation is a geometric requirement, not a fidelity choice)', () => {
+    const state = makeState({ mode: 'kaleidoscope8', fidelity: 'copy', stampOrientation: 'flip' });
+    const { dispatch, recorded } = makeDispatchHarness(() => state);
+    const fb = createMirrorAwareFramebufferDispatch(dispatch);
+    const brush = makeBrush();
+    fb.setBrush({ row: 5, col: 3, brushType: 0, brush, brushColor: 1 }, 9, 0);
+    expect(recorded).toHaveLength(8);
+    expect(recorded[0].data.brush).toBe(brush); // identity position: unchanged
+    // Pure-mirror (rotate === 0) positions reorder pixel positions only --
+    // codes are preserved as-is since fidelity is 'copy'.
+    const flipXOnly = recorded[1].data.brush;
+    expect(flipXOnly.framebuf[0][0].code).toBe(2);
+    expect(flipXOnly.framebuf[0][1].code).toBe(1);
+    // Diagonal (rotate !== 0) positions must substitute the glyph via
+    // findTransformedChar regardless of 'copy' fidelity (mocked: code + 1000).
+    const diagonalPositions = recorded.slice(4);
+    for (const action of diagonalPositions) {
+      for (const row of action.data.brush.framebuf) {
+        for (const pix of row) {
+          expect(pix.code).toBeGreaterThanOrEqual(1000);
+        }
+      }
+    }
   });
 });

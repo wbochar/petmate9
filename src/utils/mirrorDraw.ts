@@ -19,7 +19,7 @@
 const MIRROR_X = 1;
 const MIRROR_Y = 2;
 
-import { Coord2, Transform, Brush, Pixel, Font, MirrorDrawMode, MirrorDrawSettings } from '../redux/types';
+import { Coord2, Transform, Brush, Pixel, Font, BrushRegion, MirrorDrawMode, MirrorDrawSettings, MirrorDrawFidelity } from '../redux/types';
 import { findTransformedChar } from '../redux/brush';
 
 /** One of up to 8 "positions" a mirror mode replicates a paint action to.
@@ -167,6 +167,28 @@ export function computeMirroredCoords(
   return computeMirroredPositions(coord, width, height, mode).map((p) => p.coord);
 }
 
+/** Whether a mirrored copy's glyph should be bitmap-transformed via
+ *  `findTransformedChar` rather than left as a literal copy of the source
+ *  screencode.
+ *
+ *  Always true when the user has opted into `fidelity: 'visualMirror'`.
+ *  Also *always* true for any position with a non-zero `rotate` (the
+ *  diagonal/transpose positions `kaleidoscope8` adds on top of plain
+ *  mirroring), regardless of fidelity -- unlike a pure mirror (flip),
+ *  which is a legitimate stylistic choice because many glyphs still read
+ *  fine uncopied (most PETSCII fills/box-drawing glyphs are left-right or
+ *  top-bottom symmetric enough), a 90°/270° rotation is a *geometric*
+ *  requirement, not a style preference: copying an unrotated directional
+ *  glyph into a transposed position is structurally wrong, not just less
+ *  faithful. This is most visible with `utils/chunkyLine.ts`'s chunky
+ *  line/circle quadrant-block characters -- e.g. a vertical line's
+ *  left-column block character, copied verbatim into a transposed
+ *  horizontal run, renders as a row of disconnected vertical slivers
+ *  instead of a continuous horizontal line. */
+export function shouldSubstituteGlyph(fidelity: MirrorDrawFidelity, transform: Transform): boolean {
+  return fidelity === 'visualMirror' || transform.rotate !== 0;
+}
+
 /** Expands a list of preview pixels (anything with `row`/`col`/`code`, e.g.
  *  `LinePixel` from `utils/chunkyLine.ts`) to include their mirrored
  *  copies, for live *preview* overlays (e.g. the Lines/LinesDraw in-
@@ -189,13 +211,130 @@ export function mirrorLinePixelsForPreview<T extends { row: number; col: number;
   for (const px of pixels) {
     const positions = computeMirroredPositions({ row: px.row, col: px.col }, width, height, mirrorDraw.mode);
     for (const { coord, transform } of positions) {
-      const code = mirrorDraw.fidelity === 'visualMirror'
+      const code = shouldSubstituteGlyph(mirrorDraw.fidelity, transform)
         ? findTransformedChar(font, px.code, transform)
         : px.code;
       expanded.push({ ...px, row: coord.row, col: coord.col, code });
     }
   }
   return expanded;
+}
+
+/** A straight-stroke endpoint pair (e.g. a LinesDraw segment) transformed
+ *  through one mirror position, paired with that position's glyph
+ *  transform for fidelity-based substitution. */
+export interface MirroredCellEndpoints {
+  from: Coord2;
+  to: Coord2;
+  transform: Transform;
+}
+
+/** Transforms a cell-resolution line's two endpoints through every mirror
+ *  position (identity first). Callers must *regenerate* line/circle
+ *  geometry fresh from each returned `{from,to}` pair (e.g. via
+ *  `drawCharLine`) rather than transforming an already-rasterized pixel
+ *  list cell-by-cell.
+ *
+ *  This matters specifically for `kaleidoscope8`'s diagonal positions: the
+ *  proportional transpose (`applyPositionToGrid`'s `diag` branch) is a
+ *  *non-uniform scale*, not a bijection, when width != height. Mapping
+ *  each already-rasterized source pixel independently can skip destination
+ *  cells entirely -- e.g. a 13-cell vertical line stretched across a wider
+ *  destination span lands on only 13 of the ~21 columns it crosses,
+ *  leaving real gaps (a visibly dashed/broken line) in between. Hence
+ *  regenerating a fresh Bresenham line between the *transformed endpoints*
+ *  is required for a dense, gap-free result; for the non-diagonal (pure
+ *  flip) positions this produces the exact same pixels either way, since a
+ *  flip is a bijection that preserves adjacency. */
+export function mirrorCellEndpoints(
+  from: Coord2,
+  to: Coord2,
+  width: number,
+  height: number,
+  mode: MirrorDrawMode,
+): MirroredCellEndpoints[] {
+  return getMirrorPositions(mode).map((pos) => ({
+    from: applyPositionToGrid(from, width, height, pos),
+    to: applyPositionToGrid(to, width, height, pos),
+    transform: pos.transform,
+  }));
+}
+
+export interface MirroredSubPixelEndpoints {
+  from: Coord2;
+  fromSub: { subCol: number; subRow: number };
+  to: Coord2;
+  toSub: { subCol: number; subRow: number };
+}
+
+/** Same idea as `mirrorCellEndpoints`, but for chunky (sub-pixel) mode
+ *  lines, where each endpoint additionally carries a 0/1 sub-column/
+ *  sub-row quadrant selecting which half of the cell the line truly
+ *  starts/ends at (see `utils/chunkyLine.ts`'s `drawChunkyLine`). Each
+ *  whole endpoint (`cell*2 + sub`) is transformed together at the chunky
+ *  grid's native 2x-per-axis resolution, reusing the exact same
+ *  `applyPositionToGrid` coordinate math (it's dimension-agnostic) so the
+ *  derived cell+quadrant stay mutually consistent. Callers must
+ *  regenerate the chunky line fresh via `drawChunkyLine` from each
+ *  returned endpoint pair, for the same gap-avoidance reason documented on
+ *  `mirrorCellEndpoints`. */
+export function mirrorSubPixelEndpoints(
+  from: Coord2,
+  fromSub: { subCol: number; subRow: number },
+  to: Coord2,
+  toSub: { subCol: number; subRow: number },
+  width: number,
+  height: number,
+  mode: MirrorDrawMode,
+): MirroredSubPixelEndpoints[] {
+  const fromPt: Coord2 = { row: from.row * 2 + fromSub.subRow, col: from.col * 2 + fromSub.subCol };
+  const toPt: Coord2 = { row: to.row * 2 + toSub.subRow, col: to.col * 2 + toSub.subCol };
+  return getMirrorPositions(mode).map((pos) => {
+    const f = applyPositionToGrid(fromPt, width * 2, height * 2, pos);
+    const t = applyPositionToGrid(toPt, width * 2, height * 2, pos);
+    return {
+      from: { row: Math.floor(f.row / 2), col: Math.floor(f.col / 2) },
+      fromSub: { subRow: f.row % 2, subCol: f.col % 2 },
+      to: { row: Math.floor(t.row / 2), col: Math.floor(t.col / 2) },
+      toSub: { subRow: t.row % 2, subCol: t.col % 2 },
+    };
+  });
+}
+
+export interface MirroredBoundingBox {
+  min: Coord2;
+  max: Coord2;
+  transform: Transform;
+}
+
+/** Transforms a rectangular bounding box's 4 corners through every mirror
+ *  position and returns the resulting (possibly re-oriented, e.g.
+ *  width/height-swapped by a diagonal position's rotation) axis-aligned
+ *  box, for regenerating Circles geometry fresh at each position (same
+ *  gap-avoidance rationale as `mirrorCellEndpoints` -- `drawChunkyCircle`/
+ *  `drawCharCircle` compute their own dense perimeter from a bounding box,
+ *  so regenerating from a transformed box is naturally gap-free, unlike
+ *  transforming an already-rasterized perimeter pixel-by-pixel). */
+export function mirrorBoundingBoxes(
+  min: Coord2,
+  max: Coord2,
+  width: number,
+  height: number,
+  mode: MirrorDrawMode,
+): MirroredBoundingBox[] {
+  return getMirrorPositions(mode).map((pos) => {
+    const corners: Coord2[] = [
+      { row: min.row, col: min.col },
+      { row: min.row, col: max.col },
+      { row: max.row, col: min.col },
+      { row: max.row, col: max.col },
+    ].map((c) => applyPositionToGrid(c, width, height, pos));
+    return {
+      min: { row: Math.min(...corners.map((c) => c.row)), col: Math.min(...corners.map((c) => c.col)) },
+      max: { row: Math.max(...corners.map((c) => c.row)), col: Math.max(...corners.map((c) => c.col)) },
+      transform: pos.transform,
+    };
+  });
 }
 
 /** Computes the mirrored top-left anchor of a stamped brush rectangle for
@@ -287,4 +426,99 @@ export function reorderBrushPixels(
       ),
     ),
   };
+}
+
+/** Expands a brush-stamp hover preview -- the `BrushOverlay` shown while
+ *  placing a captured Brush (Brush tool), or a live-generated preview
+ *  brush for Boxes/Textures/FadeLighten box-select modes -- into its
+ *  mirrored copies for live preview rendering. Mirrors
+ *  `mirrorDrawDispatch.ts`'s `setBrush` handler's anchor-dedup and
+ *  translate/flip orientation logic exactly, so the preview always matches
+ *  what will actually be committed.
+ *
+ *  `charPos` uses `BrushOverlay`'s own "center" convention (see
+ *  `computeBrushDstPos` in `components/BrushOverlay.tsx`): each returned
+ *  entry's `charPos` is pre-adjusted for that position's (possibly
+ *  reoriented, e.g. rotated/width-height-swapped) brush so it can be
+ *  passed straight back into a `<BrushOverlay charPos=.../>`. */
+export function mirrorBrushForPreview(
+  charPos: Coord2,
+  brush: Brush,
+  canvasWidth: number,
+  canvasHeight: number,
+  mirrorDraw: MirrorDrawSettings,
+  font: Font,
+): { charPos: Coord2; brush: Brush }[] {
+  if (mirrorDraw.mode === 'off') return [{ charPos, brush }];
+  const { max } = brush.brushRegion;
+  const brushW = max.col + 1;
+  const brushH = max.row + 1;
+  const destPos: Coord2 = {
+    row: charPos.row - Math.floor(brushH / 2),
+    col: charPos.col - Math.floor(brushW / 2),
+  };
+  const positions = getMirrorPositions(mirrorDraw.mode);
+  const seenAnchors = new Set<string>();
+  const result: { charPos: Coord2; brush: Brush }[] = [];
+  for (const pos of positions) {
+    // Matches setBrush's handler: 'translate' skips diagonal positions
+    // entirely (no coherent un-reoriented rectangle mapping); 'flip'
+    // reorders the brush to match every position, diagonal included.
+    if (pos.diag && mirrorDraw.stampOrientation === 'translate') continue;
+    const mirroredDest = mirrorBrushDestRegion(destPos, brushW, brushH, canvasWidth, canvasHeight, pos);
+    const key = `${mirroredDest.row},${mirroredDest.col}`;
+    if (seenAnchors.has(key)) continue; // first occurrence wins (identity position is always first)
+    seenAnchors.add(key);
+    const brushForStamp = (pos.flipX || pos.flipY || pos.diag) && mirrorDraw.stampOrientation === 'flip'
+      ? reorderBrushPixels(brush, pos.transform, font, shouldSubstituteGlyph(mirrorDraw.fidelity, pos.transform))
+      : brush;
+    const { max: fmax } = brushForStamp.brushRegion;
+    const fw = fmax.col + 1;
+    const fh = fmax.row + 1;
+    result.push({
+      charPos: {
+        row: mirroredDest.row + Math.floor(fh / 2),
+        col: mirroredDest.col + Math.floor(fw / 2),
+      },
+      brush: brushForStamp,
+    });
+  }
+  return result;
+}
+
+/** Expands a destination selection rectangle -- the in-progress Boxes/
+ *  Textures box-mode drag-select region shown before a brush is generated
+ *  for it -- into its mirrored copies, for live `BrushSelectOverlay`
+ *  preview rendering. Purely cosmetic/transient like
+ *  `mirrorLinePixelsForPreview` -- no undo/changeMap concerns. `region`
+ *  must already be sorted (`min <= max`). Diagonal (kaleidoscope8)
+ *  positions are skipped when `stampOrientation === 'translate'`, matching
+ *  `mirrorBrushForPreview`/the real-paint `setBrush` handler -- once this
+ *  region becomes valid and switches to an actual content preview, the
+ *  diagonal slot wouldn't be painted into either, so showing a selection
+ *  outline there first would be misleading. */
+export function mirrorRegionsForPreview(
+  region: BrushRegion,
+  canvasWidth: number,
+  canvasHeight: number,
+  mirrorDraw: MirrorDrawSettings,
+): BrushRegion[] {
+  if (mirrorDraw.mode === 'off') return [region];
+  const { min, max } = region;
+  const width = max.col - min.col + 1;
+  const height = max.row - min.row + 1;
+  const positions = getMirrorPositions(mirrorDraw.mode);
+  const seen = new Set<string>();
+  const result: BrushRegion[] = [];
+  for (const pos of positions) {
+    if (pos.diag && mirrorDraw.stampOrientation === 'translate') continue;
+    const anchor = mirrorBrushDestRegion(min, width, height, canvasWidth, canvasHeight, pos);
+    const w = pos.diag ? height : width;
+    const h = pos.diag ? width : height;
+    const key = `${anchor.row},${anchor.col},${w},${h}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push({ min: anchor, max: { row: anchor.row + h - 1, col: anchor.col + w - 1 } });
+  }
+  return result;
 }

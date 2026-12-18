@@ -47,6 +47,13 @@ export const defaultLinePresets: LinePreset[] = [
 export const lineDrawActionCreators = {
   setSelectedLinePresetIndex: (index: number) => createAction('Toolbar/SET_SELECTED_LINE_PRESET_INDEX', index),
   setLineDrawChunkyMode: (flag: boolean) => createAction('Toolbar/SET_LINE_DRAW_CHUNKY_MODE', flag),
+  /** "Merge Line" mode (Lines/LinesDraw + Circles, chunky-pixel mode only):
+   *  when a chunky stroke touches a cell that already holds a chunky
+   *  quadrant-block character from an earlier stroke, OR the two cells'
+   *  quadrant bits together instead of overwriting -- so two intersecting
+   *  diagonals combine into a full block at their crossing point. See
+   *  utils/chunkyLine.ts's chunkyQuadBitsForCode doc comment. */
+  setLineDrawMergeMode: (flag: boolean) => createAction('Toolbar/SET_LINE_DRAW_MERGE_MODE', flag),
   setLineDrawPoints: (points: Coord2[]) => createAction('Toolbar/SET_LINE_DRAW_POINTS', points),
   setLineDrawActive: (flag: boolean) => createAction('Toolbar/SET_LINE_DRAW_ACTIVE', flag),
 };
@@ -58,6 +65,7 @@ export const lineDrawActionCreators = {
 export function lineDrawReducer<State extends {
   selectedLinePresetIndex: number;
   lineDrawChunkyMode: boolean;
+  lineDrawMergeMode: boolean;
   lineDrawPoints: Coord2[];
   lineDrawActive: boolean;
 }>(state: State, action: { type: string; data?: any }): State {
@@ -66,6 +74,8 @@ export function lineDrawReducer<State extends {
       return updateField(state, 'selectedLinePresetIndex', action.data);
     case 'Toolbar/SET_LINE_DRAW_CHUNKY_MODE':
       return updateField(state, 'lineDrawChunkyMode', action.data);
+    case 'Toolbar/SET_LINE_DRAW_MERGE_MODE':
+      return updateField(state, 'lineDrawMergeMode', action.data);
     case 'Toolbar/SET_LINE_DRAW_POINTS':
       return updateField(state, 'lineDrawPoints', action.data);
     case 'Toolbar/SET_LINE_DRAW_ACTIVE':

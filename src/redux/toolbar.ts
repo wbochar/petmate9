@@ -2115,6 +2115,7 @@ export class Toolbar {
     boxForceForeground: false,
     guideLayerDragOffset: null as { dx: number; dy: number } | null,
     lineDrawChunkyMode: false,
+    lineDrawMergeMode: false,
     lineDrawPoints: [] as Coord2[],
     lineDrawActive: false,
     findReplaceWidth: 1,
