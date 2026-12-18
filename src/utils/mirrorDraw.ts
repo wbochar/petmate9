@@ -189,6 +189,37 @@ export function shouldSubstituteGlyph(fidelity: MirrorDrawFidelity, transform: T
   return fidelity === 'visualMirror' || transform.rotate !== 0;
 }
 
+/** Expands a single setPixel-style cell write into every Mirror Draw
+ *  position, for callers that dispatch `Framebuffer.actions.setPixel`/
+ *  `setPixels` *directly* rather than through `FramebufferView`'s
+ *  auto-mirroring dispatch wrapper (`containers/editorTools/
+ *  mirrorDrawDispatch.ts`'s `createMirrorAwareFramebufferDispatch`) --
+ *  e.g. the Text tool's keyboard-typing/Backspace/paste commit paths in
+ *  `redux/toolbar.ts`, which dispatch straight from a thunk with no
+ *  `FramebufferView` component in between, so that wrapper never sees
+ *  them. Returns `[data]` unchanged when mode is 'off' or there's only
+ *  one distinct mirrored position, mirroring
+ *  `mirrorDrawDispatch.ts`'s `setPixel` handler's own fast paths exactly
+ *  (both should be kept in sync). */
+export function mirrorSetPixelData<T extends { row: number; col: number; screencode?: number }>(
+  data: T,
+  width: number,
+  height: number,
+  mirrorDraw: MirrorDrawSettings,
+  font: Font,
+): T[] {
+  if (mirrorDraw.mode === 'off') return [data];
+  const positions = computeMirroredPositions({ row: data.row, col: data.col }, width, height, mirrorDraw.mode);
+  if (positions.length <= 1) return [data];
+  return positions.map(({ coord, transform }) => {
+    const cell: T = { ...data, row: coord.row, col: coord.col };
+    if (data.screencode !== undefined && shouldSubstituteGlyph(mirrorDraw.fidelity, transform)) {
+      (cell as { screencode?: number }).screencode = findTransformedChar(font, data.screencode, transform);
+    }
+    return cell;
+  });
+}
+
 /** Expands a list of preview pixels (anything with `row`/`col`/`code`, e.g.
  *  `LinePixel` from `utils/chunkyLine.ts`) to include their mirrored
  *  copies, for live *preview* overlays (e.g. the Lines/LinesDraw in-

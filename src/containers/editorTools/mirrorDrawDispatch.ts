@@ -25,6 +25,7 @@ import {
   computeMirroredPositions,
   getMirrorPositions,
   mirrorBrushDestRegion,
+  mirrorSetPixelData,
   reorderBrushPixels,
   shouldSubstituteGlyph,
 } from '../../utils/mirrorDraw';
@@ -44,19 +45,12 @@ export function createMirrorAwareFramebufferDispatch(dispatch: any) {
           innerDispatch(Framebuffer.actions.setPixel(data, undoId, framebufIndex));
           return;
         }
-        const positions = computeMirroredPositions({ row: data.row, col: data.col }, fb.width, fb.height, mirrorDraw.mode);
-        if (positions.length <= 1) {
+        const { font } = selectors.getFramebufFont(state, fb);
+        const cells = mirrorSetPixelData(data, fb.width, fb.height, mirrorDraw, font);
+        if (cells.length <= 1) {
           innerDispatch(Framebuffer.actions.setPixel(data, undoId, framebufIndex));
           return;
         }
-        const { font } = selectors.getFramebufFont(state, fb);
-        const cells: SetCharParams[] = positions.map(({ coord, transform }) => {
-          const cell: SetCharParams = { ...data, row: coord.row, col: coord.col };
-          if (data.screencode !== undefined && shouldSubstituteGlyph(mirrorDraw.fidelity, transform)) {
-            cell.screencode = findTransformedChar(font, data.screencode, transform);
-          }
-          return cell;
-        });
         innerDispatch(Framebuffer.actions.setPixels(cells, undoId, framebufIndex));
       });
     },

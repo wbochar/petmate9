@@ -1,7 +1,7 @@
 
 import { bindActionCreators, Dispatch } from 'redux'
 
-import { Framebuffer, snapZoom, stepZoom } from './editor'
+import { Framebuffer, snapZoom, stepZoom, SetCharParams } from './editor'
 import * as Screens from './screens'
 import { Toolbar as IToolbar, Transform, RootStateThunk, Coord2, Pixel, BrushRegion, Font, Brush, Tool, Angle360, FramebufUIState, DEFAULT_FB_WIDTH, DEFAULT_FB_HEIGHT, LinePreset, BoxPreset, BoxSide, FadeMode, FadeSource, FadeStepStart, FadeStepChoice, FadeStepSort, FadeCharsetSettings, FadePresetToggles, CustomFadeSource, TexturePreset, UltimateDetectedMode, UltimateMachineType, PresetDialogState, TextureDrawMode } from './types'
 
@@ -31,6 +31,7 @@ import { TRANSPARENT_SCREENCODE, VDC_TRANSPARENT_SCREENCODE } from "../redux/typ
 import { DEFAULT_COLORS_BY_GROUP, getColorGroup, selectPaletteForFramebuf, sortPaletteByLuma, vdcPalette } from '../utils/palette';
 import { resolveEffectivePixel, EffectivePixelOptions } from '../utils/effectivePixel';
 import { effectiveAttr, withColor, VDC_ATTR_ALTCHAR } from '../utils/vdcAttr';
+import { mirrorSetPixelData } from '../utils/mirrorDraw';
 
 /** Platform colour-group keys used to bucket Box / Texture presets.
  *  Each platform with separate upper/lower ROMs gets two entries;
@@ -75,6 +76,42 @@ function getActivePresetGroup(state: RootStateT): string {
   const fb = selectors.getCurrentFramebuf(state);
   if (!fb) return 'c64';
   return getColorGroup(fb.charset, fb.width);
+}
+
+/** Dispatches a single Text-tool-style character write (typed char,
+ *  Backspace's space-erase, or one character of a paste), expanded across
+ *  every Mirror Draw position first.
+ *
+ *  `keyDown`/`pasteText` below dispatch straight from this thunk with no
+ *  `FramebufferView` component in between, so the auto-mirroring
+ *  Framebuffer dispatch wrapper every other paint tool goes through
+ *  (`containers/editorTools/mirrorDrawDispatch.ts`'s
+ *  `createMirrorAwareFramebufferDispatch`, plugged in at
+ *  `FramebufferCont`'s `mapDispatchToProps`) never sees these writes --
+ *  without this, Mirror Draw's hover-preview ghost and cursor correctly
+ *  show every mirrored position, but typing only ever commits to the
+ *  single cell under the real cursor. See `mirrorSetPixelData`'s doc
+ *  comment for the shared expansion logic. */
+function dispatchMirroredSetPixel(
+  dispatch: Dispatch,
+  state: RootStateT,
+  data: SetCharParams,
+  undoId: number | null,
+  framebufIndex: number | null,
+): void {
+  const mirrorDraw = state.settings.saved.mirrorDraw;
+  const fb = selectors.getFramebufByIndex(state, framebufIndex);
+  if (mirrorDraw.mode === 'off' || !fb) {
+    dispatch(Framebuffer.actions.setPixel(data, undoId, framebufIndex));
+    return;
+  }
+  const { font } = selectors.getFramebufFont(state, fb);
+  const cells = mirrorSetPixelData(data, fb.width, fb.height, mirrorDraw, font);
+  if (cells.length <= 1) {
+    dispatch(Framebuffer.actions.setPixel(data, undoId, framebufIndex));
+    return;
+  }
+  dispatch(Framebuffer.actions.setPixels(cells, undoId, framebufIndex));
 }
 
 /** True whenever a modal/dialog is open (Export, Import, Import Seq Adv,
@@ -991,12 +1028,12 @@ export class Toolbar {
 
             if (framebufIndex !== null) {
               if (c !== null) {
-                dispatch(Framebuffer.actions.setPixel({
+                dispatchMirroredSetPixel(dispatch, state, {
                   ...textCursorPos,
                   ...vdcTextExtras,
                   screencode: c,
                   color: paintColor,
-                }, null, framebufIndex));
+                }, null, framebufIndex);
                 const newCursorPos = moveTextCursor(
                   textCursorPos,
                   { col: 1, row: 0 },
@@ -1011,12 +1048,12 @@ export class Toolbar {
                   width, height
                 )
                 dispatch(Toolbar.actions.setTextCursorPos(newCursorPos));
-                dispatch(Framebuffer.actions.setPixel({
+                dispatchMirroredSetPixel(dispatch, state, {
                   ...newCursorPos,
                   ...vdcTextExtras,
                   screencode: 0x20, // space
                   color: paintColor,
-                }, null, framebufIndex));
+                }, null, framebufIndex);
               }
             }
             if (key === 'ArrowLeft' || key === 'ArrowRight') {
@@ -2022,12 +2059,12 @@ export class Toolbar {
                     // in framebufList.ts never merges null-grouped actions
                     // with each other, so pasting N characters pushed N
                     // separate undo steps.
-                    dispatch(Framebuffer.actions.setPixel({
+                    dispatchMirroredSetPixel(dispatch, state, {
                       ...coords,
                       ...vdcTextExtras,
                       screencode: c,
                       color: paintColor,
-                    }, undoId, framebufIndex));
+                    }, undoId, framebufIndex);
                     charcount++;
                   }
                 }

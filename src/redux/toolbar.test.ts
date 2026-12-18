@@ -300,6 +300,11 @@ describe('pasteText thunk', () => {
         ...overrides,
       },
       screens: { current: 0, list: [0] },
+      settings: {
+        saved: {
+          mirrorDraw: { mode: 'off', fidelity: 'copy', stampOrientation: 'translate' },
+        },
+      },
     } as any;
   }
 
@@ -560,6 +565,121 @@ describe('text cursor', () => {
 
     state = reducer(state, Toolbar.actions.setTextCursorPos(null));
     expect(state.textCursorPos).toBeNull();
+  });
+});
+
+// Regression tests: the Text tool's keyDown typing/Backspace and pasteText
+// previously dispatched Framebuffer.actions.setPixel directly, bypassing
+// the auto-mirroring Framebuffer dispatch wrapper every other paint tool
+// goes through (that wrapper only exists on FramebufferView's props; these
+// thunks dispatch with no component in between). Under Mirror Draw, this
+// meant the hover/cursor ghost correctly showed every mirrored position,
+// and the cursor visually advanced there too, but typed characters only
+// ever committed to the single cell under the real cursor.
+describe('keyDown: Text tool typing under Mirror Draw', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  function makeState(overrides: any = {}) {
+    return {
+      toolbar: {
+        ...defaultState(),
+        shortcutsActive: true,
+        selectedTool: Tool.Text,
+        textCursorPos: { row: 5, col: 3 },
+        ...overrides,
+      },
+      settings: {
+        saved: {
+          keybindings: {},
+          mirrorDraw: { mode: 'horizontal', fidelity: 'copy', stampOrientation: 'translate' },
+        },
+      },
+    } as any;
+  }
+
+  beforeEach(() => {
+    jest.spyOn(screensSelectors, 'getCurrentScreenFramebufIndex').mockReturnValue(0);
+    jest.spyOn(selectors, 'getFramebufByIndex').mockReturnValue({ width: 40, height: 25, charset: 'upper' } as any);
+  });
+
+  it('typing a character commits to every mirrored position, not just the real cursor', () => {
+    const state = makeState();
+    const dispatch = jest.fn();
+    Toolbar.actions.keyDown('a')(dispatch as any, () => state);
+
+    const setPixelsActions = dispatch.mock.calls.map(([a]) => a).filter((a: any) => a.type === 'Framebuffer/SET_PIXELS');
+    expect(setPixelsActions).toHaveLength(1);
+    const rows = setPixelsActions[0].data.map((c: any) => `${c.row},${c.col}`);
+    // horizontal mirror on width=40 -> col 3 pairs with col 36.
+    expect(rows).toEqual(expect.arrayContaining(['5,3', '5,36']));
+    expect(setPixelsActions[0].data.every((c: any) => c.screencode !== undefined)).toBe(true);
+
+    // Never falls back to the plain single-cell action when mirroring.
+    const setPixelActions = dispatch.mock.calls.map(([a]) => a).filter((a: any) => a.type === 'Framebuffer/SET_PIXEL');
+    expect(setPixelActions).toHaveLength(0);
+  });
+
+  it('Backspace erases every mirrored position', () => {
+    const state = makeState();
+    const dispatch = jest.fn();
+    Toolbar.actions.keyDown('Backspace')(dispatch as any, () => state);
+
+    const setPixelsActions = dispatch.mock.calls.map(([a]) => a).filter((a: any) => a.type === 'Framebuffer/SET_PIXELS');
+    expect(setPixelsActions).toHaveLength(1);
+    expect(setPixelsActions[0].data.every((c: any) => c.screencode === 0x20)).toBe(true);
+    expect(setPixelsActions[0].data).toHaveLength(2);
+  });
+
+  it('does not mirror when Mirror Draw mode is off (single setPixel, unaffected)', () => {
+    const state = makeState();
+    state.settings.saved.mirrorDraw = { mode: 'off', fidelity: 'copy', stampOrientation: 'translate' };
+    const dispatch = jest.fn();
+    Toolbar.actions.keyDown('a')(dispatch as any, () => state);
+
+    const setPixelActions = dispatch.mock.calls.map(([a]) => a).filter((a: any) => a.type === 'Framebuffer/SET_PIXEL');
+    expect(setPixelActions).toHaveLength(1);
+    expect(setPixelActions[0].data.row).toBe(5);
+    expect(setPixelActions[0].data.col).toBe(3);
+  });
+});
+
+describe('pasteText thunk under Mirror Draw', () => {
+  const { electron } = require('../utils/electronImports');
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it('mirrors every pasted character to its mirrored position too', () => {
+    electron.clipboard.readText.mockReturnValue('ab');
+    electron.clipboard.availableFormats.mockReturnValue(['text/plain']);
+    jest.spyOn(selectors, 'getFramebufByIndex').mockReturnValue({ width: 40, height: 25, charset: 'upper' } as any);
+
+    const state = {
+      toolbar: {
+        ...defaultState(),
+        selectedTool: Tool.Text,
+        textCursorPos: { row: 0, col: 0 },
+        undoId: 7,
+      },
+      screens: { current: 0, list: [0] },
+      settings: {
+        saved: {
+          mirrorDraw: { mode: 'horizontal', fidelity: 'copy', stampOrientation: 'translate' },
+        },
+      },
+    } as any;
+    const dispatch = jest.fn();
+    Toolbar.actions.pasteText()(dispatch as any, () => state);
+
+    const setPixelsActions = dispatch.mock.calls.map(([a]) => a).filter((a: any) => a.type === 'Framebuffer/SET_PIXELS');
+    expect(setPixelsActions).toHaveLength(2); // one per pasted character
+    for (const action of setPixelsActions) {
+      expect(action.data).toHaveLength(2); // original + mirrored position
+      expect(action.undoId).toBe(7); // still grouped under the shared undoId
+    }
   });
 });
 
