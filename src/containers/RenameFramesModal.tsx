@@ -42,7 +42,6 @@ function RenameFramesModal(props: RenameFramesStateProps & RenameFramesDispatchP
     if (props.showRenameFrames) {
       setScope(hasMultiSelection ? 'selected' : 'all');
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.showRenameFrames]);
 
   const targetIds = scope === 'selected' && hasMultiSelection
