@@ -19,6 +19,13 @@ import {
 } from './types';
 import { VDC_ATTR_ALTCHAR } from '../utils/vdcAttr';
 
+// brush.ts pulls in './toolbar' (for the MIRROR_X/MIRROR_Y constants), whose
+// own import chain transitively reaches electron-only modules. Mock it the
+// same way brush.test.ts does so this file can import markSpaceCellsTransparent
+// without dragging that chain into this reducer-focused test file.
+jest.mock('./toolbar', () => ({ Toolbar: { MIRROR_X: 1, MIRROR_Y: 2 } }));
+import { markSpaceCellsTransparent } from './brush';
+
 // Helper: get the default state from the reducer
 function defaultState(): Framebuf {
   return fbReducer(undefined, { type: '@@INIT' } as any);
@@ -470,5 +477,67 @@ describe('SET_BRUSH', () => {
     // ...but colour is preserved from the destination.
     expect(next.framebuf[0][0].color).toBe(5);
     expect(next.framebuf[0][0].attr! & 0x0f).toBe(5);
+  });
+
+  // End-to-end regression for the Brush tool's Shift "treat space as
+  // transparent" modifier: markSpaceCellsTransparent (redux/brush.ts) marks
+  // literal space ($20) brush cells `transparent: true`, and setBrush here
+  // already treats `transparent === true` as "leave the destination cell
+  // alone" for any brushType -- these two pieces are never tested together
+  // elsewhere, so this locks in the full feature actually works end to end.
+  describe('Shift "treat space as transparent" (markSpaceCellsTransparent + setBrush)', () => {
+    it('skips a space-marked cell, preserving the destination, while still painting the non-space cell', () => {
+      const state = defaultState();
+      const pre = fbReducer(state, actions.setPixel({ row: 0, col: 0, screencode: 88, color: 7 }, null, 0));
+      const rawBrush = {
+        framebuf: [[{ code: 0x20, color: 1 }, { code: 65, color: 2 }]],
+        brushRegion: { min: { row: 0, col: 0 }, max: { row: 0, col: 1 } },
+      };
+      const brush = markSpaceCellsTransparent(rawBrush);
+      const next = fbReducer(pre, actions.setBrush({
+        row: 0, col: 0,
+        brush,
+        brushType: BrushType.CharsColors,
+        brushColor: 0,
+      }, null, 0));
+      // Space cell: destination (code 88, color 7) untouched.
+      expect(next.framebuf[0][0]).toEqual({ code: 88, color: 7 });
+      // Non-space cell: painted normally.
+      expect(next.framebuf[0][1]).toEqual({ code: 65, color: 2 });
+    });
+
+    it('without the modifier (plain brush, no markSpaceCellsTransparent), a space cell overwrites the destination as a literal space', () => {
+      const state = defaultState();
+      const pre = fbReducer(state, actions.setPixel({ row: 0, col: 0, screencode: 88, color: 7 }, null, 0));
+      const brush = {
+        framebuf: [[{ code: 0x20, color: 1 }]],
+        brushRegion: { min: { row: 0, col: 0 }, max: { row: 0, col: 0 } },
+      };
+      const next = fbReducer(pre, actions.setBrush({
+        row: 0, col: 0,
+        brush,
+        brushType: BrushType.CharsColors,
+        brushColor: 0,
+      }, null, 0));
+      expect(next.framebuf[0][0]).toEqual({ code: 0x20, color: 1 });
+    });
+
+    it('also works on a c128vdc frame (transparent flag honoured regardless of VDC bank bookkeeping)', () => {
+      let s = fbReducer(defaultState(), actions.setCharset(CHARSET_C128_VDC, 0));
+      s = fbReducer(s, actions.setPixel({ row: 0, col: 0, screencode: 88, color: 7 }, null, 0));
+      const rawBrush = {
+        framebuf: [[{ code: 0x20, color: 1 }]],
+        brushRegion: { min: { row: 0, col: 0 }, max: { row: 0, col: 0 } },
+      };
+      const brush = markSpaceCellsTransparent(rawBrush);
+      const next = fbReducer(s, actions.setBrush({
+        row: 0, col: 0,
+        brush,
+        brushType: BrushType.CharsColors,
+        brushColor: 0,
+      }, null, 0));
+      expect(next.framebuf[0][0].code).toBe(88);
+      expect(next.framebuf[0][0].color).toBe(7);
+    });
   });
 });

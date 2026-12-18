@@ -74,7 +74,7 @@ import {
 } from "./editorTools/lineCircleTools";
 import { fadeApply as fadeApplyImpl } from "./editorTools/fadeTools";
 import { createMirrorAwareFramebufferDispatch } from "./editorTools/mirrorDrawDispatch";
-import { findTransformedChar } from "../redux/brush";
+import { findTransformedChar, markSpaceCellsTransparent } from "../redux/brush";
 import {
   computeMirroredPositions,
   computeMirroredCoords,
@@ -650,11 +650,17 @@ export class FramebufferView extends Component<
       btype = BrushType.ColorStamp;
     }
 
+    // Shift: treat literal space ($20) cells in the brush as transparent
+    // for this paste only -- see markSpaceCellsTransparent's doc comment.
+    const brushToStamp = this.props.shiftKey
+      ? markSpaceCellsTransparent(this.props.brush)
+      : this.props.brush;
+
     this.props.Framebuffer.setBrush(
       {
         ...destPos,
         brushType: btype,
-        brush: this.props.brush,
+        brush: brushToStamp,
         brushColor: this.currentPaintColor(),
       },
       this.props.undoId
@@ -2316,7 +2322,13 @@ export class FramebufferView extends Component<
             />
           );
         } else if (this.props.brush !== null) {
-          overlays = this.renderMirroredBrushOverlay(this.state.charPos, this.props.brush, backg);
+          // Shift: preview space ($20) cells as see-through, matching what
+          // brushDraw will actually commit -- see markSpaceCellsTransparent's
+          // doc comment.
+          const previewBrush = this.props.shiftKey
+            ? markSpaceCellsTransparent(this.props.brush)
+            : this.props.brush;
+          overlays = this.renderMirroredBrushOverlay(this.state.charPos, previewBrush, backg);
         } else {
           overlays = (
             <BrushSelectOverlay

@@ -7,7 +7,7 @@ jest.mock('./toolbar', () => ({
   },
 }));
 
-import { findTransformedChar, findInverseChar, mirrorBrush } from './brush';
+import { findTransformedChar, findInverseChar, mirrorBrush, markSpaceCellsTransparent } from './brush';
 import { Font, Brush, Transform } from './types';
 
 // Build a minimal 256-char font where each character is 8 identical bytes
@@ -39,6 +39,58 @@ function makeInversePairFont(): Font {
   const charOrder = Array.from({ length: 256 }, (_, i) => i);
   return { bits, charOrder };
 }
+
+describe('markSpaceCellsTransparent', () => {
+  function makeBrush(cells: { code: number; color: number; transparent?: boolean }[][]): Brush {
+    return {
+      framebuf: cells,
+      brushRegion: { min: { row: 0, col: 0 }, max: { row: cells.length - 1, col: cells[0].length - 1 } },
+    };
+  }
+
+  it('marks literal space ($20) cells transparent, leaving code/color untouched', () => {
+    const brush = makeBrush([[{ code: 0x20, color: 5 }]]);
+    const result = markSpaceCellsTransparent(brush);
+    expect(result.framebuf[0][0]).toEqual({ code: 0x20, color: 5, transparent: true });
+  });
+
+  it('leaves non-space cells completely unchanged (same reference)', () => {
+    const cell = { code: 65, color: 1 };
+    const brush = makeBrush([[cell]]);
+    const result = markSpaceCellsTransparent(brush);
+    expect(result.framebuf[0][0]).toBe(cell);
+  });
+
+  it('also matches an ALT-bank-biased space ($120, masked to the low byte)', () => {
+    const brush = makeBrush([[{ code: 0x20 + 256, color: 2 }]]);
+    const result = markSpaceCellsTransparent(brush);
+    expect(result.framebuf[0][0].transparent).toBe(true);
+  });
+
+  it('does not alter an already-transparent cell beyond preserving the flag', () => {
+    const brush = makeBrush([[{ code: 65, color: 1, transparent: true }]]);
+    const result = markSpaceCellsTransparent(brush);
+    expect(result.framebuf[0][0]).toEqual({ code: 65, color: 1, transparent: true });
+  });
+
+  it('handles a mixed multi-cell brush, only marking the space cells', () => {
+    const brush = makeBrush([
+      [{ code: 0x20, color: 1 }, { code: 65, color: 2 }],
+      [{ code: 66, color: 3 }, { code: 0x20, color: 4 }],
+    ]);
+    const result = markSpaceCellsTransparent(brush);
+    expect(result.framebuf[0][0].transparent).toBe(true);
+    expect(result.framebuf[0][1].transparent).toBeUndefined();
+    expect(result.framebuf[1][0].transparent).toBeUndefined();
+    expect(result.framebuf[1][1].transparent).toBe(true);
+  });
+
+  it('preserves brushRegion and other Brush fields', () => {
+    const brush = makeBrush([[{ code: 0x20, color: 1 }]]);
+    const result = markSpaceCellsTransparent(brush);
+    expect(result.brushRegion).toEqual(brush.brushRegion);
+  });
+});
 
 describe('findTransformedChar', () => {
   it('returns the same code when no transform is applied', () => {

@@ -240,6 +240,31 @@ export function findInverseChar(font: Font, code: number) {
   return code
 }
 
+/** Returns a copy of `brush` with every cell whose screencode is a literal
+ *  space ($20, masked to the low byte so it also matches a stray
+ *  ALT-bank-biased $120 from raw generator output -- see
+ *  utils/vdcAttr.ts's encodeVdcGeneratedPixel doc comment for that
+ *  convention) marked `transparent: true`.
+ *
+ *  Used by the Brush tool's Shift modifier (FramebufferView.brushDraw/its
+ *  live-placement preview in containers/Editor.tsx) to treat $20 as a
+ *  transient transparent/skip marker for a single paste, without mutating
+ *  the captured brush itself. This deliberately only sets the
+ *  `transparent` flag and leaves `code` untouched -- both setBrush's own
+ *  transparency handling (redux/editor.ts) and the brush-overlay preview's
+ *  rendering (components/CharGrid.tsx) already treat `pixel.transparent
+ *  === true` as "leave the destination cell alone" / "render as
+ *  see-through" for both VDC and non-VDC frames, so reusing that exact
+ *  flag means no other code needs to change. */
+export function markSpaceCellsTransparent(brush: Brush): Brush {
+  return {
+    ...brush,
+    framebuf: brush.framebuf.map((row) =>
+      row.map((pix) => ((pix.code & 0xff) === 0x20 ? { ...pix, transparent: true } : pix)),
+    ),
+  };
+}
+
 export function mirrorBrush(brush: Brush, brushTransform: Transform, font: Font) {
   const fontData = font.bits
   if (brush === null) {
